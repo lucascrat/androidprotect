@@ -88,7 +88,28 @@ object ApiService {
             }.getOrElse { ApiResult.Error(it.message ?: "Erro de conexão") }
         }
 
-    suspend fun uploadAudio(linkToken: String, file: File): ApiResult<String> =
+    suspend fun registerDevice(sessionToken: String, nickname: String, existingDeviceToken: String? = null): ApiResult<Pair<String, String>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val bodyJson = JSONObject().apply {
+                    put("nickname", nickname)
+                    if (!existingDeviceToken.isNullOrBlank()) put("deviceToken", existingDeviceToken)
+                }.toString().toRequestBody(JSON)
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/gravador/register-device")
+                    .addHeader("Authorization", "Bearer $sessionToken")
+                    .post(bodyJson)
+                    .build()
+                val resp = client.newCall(req).execute()
+                val json = JSONObject(resp.body!!.string())
+                if (!resp.isSuccessful) {
+                    return@runCatching ApiResult.Error(json.optString("error", "Erro ao registrar aparelho"))
+                }
+                ApiResult.Success(Pair(json.getString("deviceToken"), json.getString("nickname")))
+            }.getOrElse { ApiResult.Error(it.message ?: "Erro de conexão") }
+        }
+
+    suspend fun uploadAudio(deviceId: String, linkToken: String, file: File): ApiResult<String> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val multipart = MultipartBody.Builder()
@@ -99,7 +120,7 @@ object ApiService {
                     )
                     .build()
                 val req = Request.Builder()
-                    .url("$BASE_URL/upload/audio/$linkToken?linkToken=$linkToken")
+                    .url("$BASE_URL/upload/audio/$deviceId?linkToken=$linkToken")
                     .post(multipart)
                     .build()
                 val resp = client.newCall(req).execute()

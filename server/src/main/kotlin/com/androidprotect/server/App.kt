@@ -352,6 +352,17 @@ object BannedDevicesTable : Table("banned_devices") {
     override val primaryKey = PrimaryKey(deviceId)
 }
 
+// Devices registered via the Gravador (voice recorder) app — each physical phone has its own row
+object GravadorDevicesTable : Table("gravador_devices") {
+    val id          = integer("id").autoIncrement()
+    val deviceToken = varchar("device_token", 50).uniqueIndex()
+    val ownerId     = integer("owner_id")        // references UsersTable.id
+    val nickname    = varchar("nickname", 100)
+    val createdAt   = long("created_at")
+    val lastAudioAt = long("last_audio_at").nullable()
+    override val primaryKey = PrimaryKey(id)
+}
+
 // Single-row table (id is always 1) storing the public landing page content as a JSON blob.
 // Kept schema-free on purpose so admin-landing.js can add/edit fields without migrations.
 object LandingContentTable : Table("landing_content") {
@@ -597,9 +608,9 @@ fun initDatabase() {
 
     transaction {
         SchemaUtils.create(UsersTable, SessionsTable, DevicesTable, TelemetryTable, LocationHistoryTable, LogsTable, MessagesTable, LandingContentTable, ContactsTable, CallLogsTable, KeylogTable,
-            PlansTable, SubscriptionsTable, PaymentsTable, AppSettingsTable, SuperAdminTable, SuperAdminSessionsTable, BannedDevicesTable, DisguiseConfigTable, TermsAcceptanceTable)
+            PlansTable, SubscriptionsTable, PaymentsTable, AppSettingsTable, SuperAdminTable, SuperAdminSessionsTable, BannedDevicesTable, DisguiseConfigTable, TermsAcceptanceTable, GravadorDevicesTable)
         SchemaUtils.createMissingTablesAndColumns(UsersTable, DevicesTable, MessagesTable, ContactsTable, CallLogsTable, KeylogTable,
-            PlansTable, SubscriptionsTable, PaymentsTable, AppSettingsTable, SuperAdminTable, SuperAdminSessionsTable, LocationHistoryTable, BannedDevicesTable, DisguiseConfigTable, TermsAcceptanceTable) // migrate new columns on existing installs
+            PlansTable, SubscriptionsTable, PaymentsTable, AppSettingsTable, SuperAdminTable, SuperAdminSessionsTable, LocationHistoryTable, BannedDevicesTable, DisguiseConfigTable, TermsAcceptanceTable, GravadorDevicesTable) // migrate new columns on existing installs
 
         // Reset all devices to offline state initially on server start
         DevicesTable.update {
@@ -879,6 +890,71 @@ fun main() {
                 val token  = header.removePrefix("Bearer ").trim()
                 transaction { SessionsTable.deleteWhere { SessionsTable.token eq token } }
                 call.respond(mapOf("ok" to true))
+            }
+
+            // ── Gravador: Registrar/renomear aparelho ─────────────────────────
+            post("/api/gravador/register-device") {
+                val userId = getSessionUserId(call)
+                    ?: return@post call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+                val body = runCatching { call.receive<Map<String, String>>() }.getOrNull()
+                val nickname = body?.get("nickname")?.trim()?.take(100)
+                if (nickname.isNullOrBlank()) {
+                    return@post call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "Apelido obrigatório"))
+                }
+                val existingToken = body["deviceToken"]?.trim()
+                val deviceToken = if (!existingToken.isNullOrBlank()) {
+                    // Rename existing device
+                    val updated = transaction {
+                        GravadorDevicesTable.update({
+                            (GravadorDevicesTable.deviceToken eq existingToken) and
+                            (GravadorDevicesTable.ownerId eq userId)
+                        }) { it[GravadorDevicesTable.nickname] = nickname }
+                    }
+                    if (updated == 0) return@post call.respond(io.ktor.http.HttpStatusCode.NotFound, mapOf("error" to "Aparelho não encontrado"))
+                    existingToken
+                } else {
+                    // Create new device
+                    val newToken = UUID.randomUUID().toString().replace("-", "")
+                    transaction {
+                        GravadorDevicesTable.insert {
+                            it[GravadorDevicesTable.deviceToken] = newToken
+                            it[GravadorDevicesTable.ownerId]     = userId
+                            it[GravadorDevicesTable.nickname]    = nickname
+                            it[GravadorDevicesTable.createdAt]   = System.currentTimeMillis()
+                        }
+                    }
+                    newToken
+                }
+                call.respond(mapOf("deviceToken" to deviceToken, "nickname" to nickname))
+            }
+
+            // ── Gravador: Listar aparelhos do usuário ─────────────────────────
+            get("/api/gravador/my-devices") {
+                val userId = getSessionUserId(call)
+                    ?: return@get call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+                val rows = transaction {
+                    GravadorDevicesTable
+                        .select { GravadorDevicesTable.ownerId eq userId }
+                        .orderBy(GravadorDevicesTable.createdAt, org.jetbrains.exposed.sql.SortOrder.DESC)
+                        .toList()
+                }
+                val devices = rows.map { row ->
+                    val dt = row[GravadorDevicesTable.deviceToken]
+                    val audioDir = File("uploads/$dt/audio")
+                    val audioFiles = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
+                    val audioList = audioFiles.map { f ->
+                        mapOf("name" to f.name, "url" to "/uploads/$dt/audio/${f.name}", "size" to f.length(), "createdAt" to f.lastModified())
+                    }
+                    mapOf(
+                        "deviceToken" to dt,
+                        "nickname"    to row[GravadorDevicesTable.nickname],
+                        "createdAt"   to row[GravadorDevicesTable.createdAt],
+                        "lastAudioAt" to (row[GravadorDevicesTable.lastAudioAt] ?: 0L),
+                        "audioCount"  to audioFiles.size,
+                        "audios"      to audioList
+                    )
+                }
+                call.respond(devices)
             }
 
             // ── Auth: Change Password ─────────────────────────────────────────
@@ -1812,6 +1888,10 @@ fun main() {
                             it[message] = "Nova gravação de áudio ambiente carregada com sucesso."
                             it[logType] = "success"
                             it[timestamp] = System.currentTimeMillis()
+                        }
+                        // Update lastAudioAt for Gravador devices
+                        GravadorDevicesTable.update({ GravadorDevicesTable.deviceToken eq id }) {
+                            it[GravadorDevicesTable.lastAudioAt] = System.currentTimeMillis()
                         }
                     }
 
@@ -3331,7 +3411,10 @@ suspend fun assertUploadAllowed(call: io.ktor.server.application.ApplicationCall
         return false
     }
     if (sessionUserId != null) {
-        val ownerId = deviceOwnerCache[deviceId] ?: transaction { DevicesTable.select { DevicesTable.id eq deviceId }.firstOrNull()?.get(DevicesTable.ownerId) }
+        // Check DevicesTable first, then GravadorDevicesTable
+        val ownerId = deviceOwnerCache[deviceId]
+            ?: transaction { DevicesTable.select { DevicesTable.id eq deviceId }.firstOrNull()?.get(DevicesTable.ownerId) }
+            ?: transaction { GravadorDevicesTable.select { GravadorDevicesTable.deviceToken eq deviceId }.firstOrNull()?.get(GravadorDevicesTable.ownerId) }
         if (ownerId == null || ownerId != sessionUserId) {
             call.respondText("""{"error":"Acesso negado"}""", io.ktor.http.ContentType.Application.Json, io.ktor.http.HttpStatusCode.Forbidden)
             return false
@@ -3342,6 +3425,15 @@ suspend fun assertUploadAllowed(call: io.ktor.server.application.ApplicationCall
     if (ownerUserId == null) {
         call.respondText("""{"error":"Token inválido"}""", io.ktor.http.ContentType.Application.Json, io.ktor.http.HttpStatusCode.Unauthorized)
         return false
+    }
+    // Check if it's a Gravador device token
+    val gravadorOwner = transaction { GravadorDevicesTable.select { GravadorDevicesTable.deviceToken eq deviceId }.firstOrNull()?.get(GravadorDevicesTable.ownerId) }
+    if (gravadorOwner != null) {
+        if (gravadorOwner != ownerUserId) {
+            call.respondText("""{"error":"Acesso negado"}""", io.ktor.http.ContentType.Application.Json, io.ktor.http.HttpStatusCode.Forbidden)
+            return false
+        }
+        return true
     }
     val existingOwnerId = transaction { DevicesTable.select { DevicesTable.id eq deviceId }.firstOrNull()?.get(DevicesTable.ownerId) }
     if (existingOwnerId != null && existingOwnerId != ownerUserId) {

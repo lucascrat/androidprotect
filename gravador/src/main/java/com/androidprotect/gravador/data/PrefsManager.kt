@@ -24,14 +24,27 @@ class PrefsManager(context: Context) {
         get() = prefs.getString(KEY_NAME, null)
         set(v) = prefs.edit().putString(KEY_NAME, v).apply()
 
+    var deviceToken: String?
+        get() = prefs.getString(KEY_DEVICE_TOKEN, null)
+        set(v) = prefs.edit().putString(KEY_DEVICE_TOKEN, v).apply()
+
+    var deviceNickname: String?
+        get() = prefs.getString(KEY_DEVICE_NICKNAME, null)
+        set(v) = prefs.edit().putString(KEY_DEVICE_NICKNAME, v).apply()
+
     val isLoggedIn: Boolean
         get() = !sessionToken.isNullOrBlank()
+
+    val isDeviceRegistered: Boolean
+        get() = !deviceToken.isNullOrBlank()
 
     fun logout() = prefs.edit()
         .remove(KEY_TOKEN)
         .remove(KEY_LINK_TOKEN)
         .remove(KEY_EMAIL)
         .remove(KEY_NAME)
+        .remove(KEY_DEVICE_TOKEN)
+        .remove(KEY_DEVICE_NICKNAME)
         .apply()
 
     companion object {
@@ -39,5 +52,7 @@ class PrefsManager(context: Context) {
         private const val KEY_LINK_TOKEN = "link_token"
         private const val KEY_EMAIL = "user_email"
         private const val KEY_NAME = "user_name"
+        private const val KEY_DEVICE_TOKEN = "device_token"
+        private const val KEY_DEVICE_NICKNAME = "device_nickname"
     }
 }

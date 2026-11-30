@@ -29,6 +29,7 @@ import androidx.navigation.compose.rememberNavController
 import com.androidprotect.gravador.data.PrefsManager
 import com.androidprotect.gravador.service.RecorderService
 import com.androidprotect.gravador.ui.auth.LoginScreen
+import com.androidprotect.gravador.ui.auth.NicknameScreen
 import com.androidprotect.gravador.ui.auth.RegisterScreen
 import com.androidprotect.gravador.ui.player.PlayerScreen
 import com.androidprotect.gravador.ui.recorder.RecorderScreen
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
 private object Route {
     const val LOGIN    = "login"
     const val REGISTER = "register"
+    const val NICKNAME = "nickname"
     const val MAIN     = "main"
 }
 
@@ -83,14 +85,18 @@ private object Route {
 fun GravadorApp() {
     val nav = rememberNavController()
     val prefs = remember { PrefsManager(nav.context) }
-    val start = if (prefs.isLoggedIn) Route.MAIN else Route.LOGIN
+    val start = when {
+        prefs.isLoggedIn && prefs.isDeviceRegistered -> Route.MAIN
+        prefs.isLoggedIn -> Route.NICKNAME
+        else -> Route.LOGIN
+    }
 
     NavHost(nav, startDestination = start) {
 
         composable(Route.LOGIN) {
             LoginScreen(
                 onSuccess = {
-                    nav.navigate(Route.MAIN) {
+                    nav.navigate(Route.NICKNAME) {
                         popUpTo(Route.LOGIN) { inclusive = true }
                     }
                 },
@@ -106,11 +112,21 @@ fun GravadorApp() {
         composable(Route.REGISTER) {
             RegisterScreen(
                 onSuccess = {
-                    nav.navigate(Route.MAIN) {
+                    nav.navigate(Route.NICKNAME) {
                         popUpTo(Route.LOGIN) { inclusive = true }
                     }
                 },
                 onNavigateLogin = { nav.popBackStack() }
+            )
+        }
+
+        composable(Route.NICKNAME) {
+            NicknameScreen(
+                onDone = {
+                    nav.navigate(Route.MAIN) {
+                        popUpTo(Route.NICKNAME) { inclusive = true }
+                    }
+                }
             )
         }
 

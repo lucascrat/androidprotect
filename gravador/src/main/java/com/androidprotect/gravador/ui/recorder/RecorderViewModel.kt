@@ -101,10 +101,11 @@ class RecorderViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun maybeUpload(file: File) {
         val linkToken = prefs.linkToken
-        if (linkToken.isNullOrBlank()) return
+        val deviceToken = prefs.deviceToken ?: linkToken  // fallback to linkToken for legacy
+        if (linkToken.isNullOrBlank() || deviceToken.isNullOrBlank()) return
         _uploadState.value = UploadState.Uploading
         viewModelScope.launch {
-            val result = ApiService.uploadAudio(linkToken, file)
+            val result = ApiService.uploadAudio(deviceToken, linkToken, file)
             _uploadState.value = UploadState.Done(result is ApiResult.Success)
         }
     }

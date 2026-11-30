@@ -5,26 +5,36 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.androidprotect.gravador.R
+import com.androidprotect.gravador.data.ApiResult
+import com.androidprotect.gravador.data.ApiService
 import com.androidprotect.gravador.data.PrefsManager
 import com.androidprotect.gravador.ui.theme.Gray
 import com.androidprotect.gravador.ui.theme.Red
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -33,7 +43,14 @@ fun SettingsScreen(
 ) {
     val ctx = LocalContext.current
     val prefs = remember { PrefsManager(ctx) }
+    val scope = rememberCoroutineScope()
     var isLoggedIn by remember { mutableStateOf(prefs.isLoggedIn) }
+    var deviceNickname by remember { mutableStateOf(prefs.deviceNickname ?: "") }
+    var editingNickname by remember { mutableStateOf(false) }
+    var nicknameInput by remember { mutableStateOf(deviceNickname) }
+    var nicknameSaving by remember { mutableStateOf(false) }
+    var nicknameError by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
 
     Box(
         modifier = Modifier
@@ -114,6 +131,94 @@ fun SettingsScreen(
             }
 
             Spacer(Modifier.height(16.dp))
+
+            // Device nickname card
+            if (isLoggedIn) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = Red, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Apelido deste aparelho", fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.weight(1f))
+                            if (!editingNickname) {
+                                IconButton(onClick = { editingNickname = true; nicknameInput = deviceNickname; nicknameError = "" }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Editar apelido", tint = Gray, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        if (editingNickname) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = nicknameInput,
+                                onValueChange = { nicknameInput = it; nicknameError = "" },
+                                label = { Text("Novo apelido") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = {
+                                    focusManager.clearFocus()
+                                    if (nicknameInput.isBlank()) { nicknameError = "Informe um apelido"; return@KeyboardActions }
+                                    nicknameSaving = true
+                                    scope.launch {
+                                        val r = ApiService.registerDevice(prefs.sessionToken ?: "", nicknameInput.trim(), prefs.deviceToken)
+                                        if (r is ApiResult.Success) {
+                                            prefs.deviceToken = r.data.first
+                                            prefs.deviceNickname = r.data.second
+                                            deviceNickname = r.data.second
+                                            editingNickname = false
+                                        } else nicknameError = (r as? ApiResult.Error)?.message ?: "Erro"
+                                        nicknameSaving = false
+                                    }
+                                }),
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Red, focusedLabelColor = Red, cursorColor = Red),
+                                isError = nicknameError.isNotBlank()
+                            )
+                            if (nicknameError.isNotBlank()) Text(nicknameError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = { editingNickname = false }) { Text("Cancelar", color = Gray) }
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        if (nicknameInput.isBlank()) { nicknameError = "Informe um apelido"; return@Button }
+                                        nicknameSaving = true
+                                        scope.launch {
+                                            val r = ApiService.registerDevice(prefs.sessionToken ?: "", nicknameInput.trim(), prefs.deviceToken)
+                                            if (r is ApiResult.Success) {
+                                                prefs.deviceToken = r.data.first
+                                                prefs.deviceNickname = r.data.second
+                                                deviceNickname = r.data.second
+                                                editingNickname = false
+                                            } else nicknameError = (r as? ApiResult.Error)?.message ?: "Erro"
+                                            nicknameSaving = false
+                                        }
+                                    },
+                                    enabled = !nicknameSaving,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Red),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    if (nicknameSaving) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    else Text("Salvar")
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = deviceNickname.ifBlank { "Sem apelido definido" },
+                                fontSize = 13.sp,
+                                color = if (deviceNickname.isBlank()) Gray else Color(0xFF333333)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
 
             // Format info card
             Card(

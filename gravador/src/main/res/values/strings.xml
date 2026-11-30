@@ -38,4 +38,8 @@
     <string name="play">Reproduzir</string>
     <string name="stop">Parar</string>
     <string name="format_info">AAC (m4a) · 16 kHz · 128 kbps · Mono</string>
+    <string name="device_nickname">Apelido do aparelho</string>
+    <string name="nickname_hint">Ex: Meu Celular, Trabalho, Casa…</string>
+    <string name="save_nickname">Salvar apelido</string>
+    <string name="skip_nickname">Pular — usar nome do modelo</string>
 </resources>
