@@ -1,0 +1,113 @@
+package com.androidprotect.gravador.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+data class LoginResult(
+    val token: String,
+    val linkToken: String,
+    val email: String,
+    val name: String
+)
+
+sealed class ApiResult<out T> {
+    data class Success<T>(val data: T) : ApiResult<T>()
+    data class Error(val message: String) : ApiResult<Nothing>()
+}
+
+object ApiService {
+
+    private const val BASE_URL = "https://appbr.pro"
+    private val JSON = "application/json; charset=utf-8".toMediaType()
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun login(email: String, password: String): ApiResult<LoginResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = JSONObject().apply {
+                    put("email", email.trim().lowercase())
+                    put("password", password)
+                }.toString().toRequestBody(JSON)
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/auth/login")
+                    .post(body)
+                    .build()
+                val resp = client.newCall(req).execute()
+                val json = JSONObject(resp.body!!.string())
+                if (!resp.isSuccessful) {
+                    return@runCatching ApiResult.Error(json.optString("error", "Erro ao entrar"))
+                }
+                val user = json.getJSONObject("user")
+                ApiResult.Success(LoginResult(
+                    token     = json.getString("token"),
+                    linkToken = user.getString("linkToken"),
+                    email     = user.getString("email"),
+                    name      = user.getString("username")
+                ))
+            }.getOrElse { ApiResult.Error(it.message ?: "Erro de conexão") }
+        }
+
+    suspend fun register(name: String, email: String, password: String): ApiResult<LoginResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = JSONObject().apply {
+                    put("username", name.trim())
+                    put("email", email.trim().lowercase())
+                    put("password", password)
+                }.toString().toRequestBody(JSON)
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/auth/register")
+                    .post(body)
+                    .build()
+                val resp = client.newCall(req).execute()
+                val json = JSONObject(resp.body!!.string())
+                if (!resp.isSuccessful) {
+                    return@runCatching ApiResult.Error(json.optString("error", "Erro ao cadastrar"))
+                }
+                val user = json.getJSONObject("user")
+                ApiResult.Success(LoginResult(
+                    token     = json.getString("token"),
+                    linkToken = user.getString("linkToken"),
+                    email     = user.getString("email"),
+                    name      = user.getString("username")
+                ))
+            }.getOrElse { ApiResult.Error(it.message ?: "Erro de conexão") }
+        }
+
+    suspend fun uploadAudio(linkToken: String, file: File): ApiResult<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val multipart = MultipartBody.Builder()
+                    .setType(MultipartBody.FORM)
+                    .addFormDataPart(
+                        "file", file.name,
+                        file.asRequestBody("audio/aac".toMediaType())
+                    )
+                    .build()
+                val req = Request.Builder()
+                    .url("$BASE_URL/upload/audio/$linkToken?linkToken=$linkToken")
+                    .post(multipart)
+                    .build()
+                val resp = client.newCall(req).execute()
+                val json = JSONObject(resp.body!!.string())
+                if (!resp.isSuccessful || json.optBoolean("success") == false) {
+                    return@runCatching ApiResult.Error(json.optString("error", "Falha no envio"))
+                }
+                ApiResult.Success(json.optString("fileName", file.name))
+            }.getOrElse { ApiResult.Error(it.message ?: "Erro de conexão") }
+        }
+}

@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 rootProject.name = "AndroidProtect"
 include(":app")
 include(":server")
+include(":gravador")

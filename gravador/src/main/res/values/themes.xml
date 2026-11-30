@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Gravador" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#CC0000</item>
+        <item name="android:navigationBarColor">#FAFAFA</item>
+        <item name="android:windowBackground">#FAFAFA</item>
+    </style>
+</resources>
