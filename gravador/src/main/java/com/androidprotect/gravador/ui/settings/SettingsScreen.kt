@@ -36,7 +36,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     onLoginRequired: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onReregister: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val prefs = remember { PrefsManager(ctx) }
@@ -175,6 +176,17 @@ fun SettingsScreen(
                                 fontSize = 13.sp,
                                 color = if (deviceNickname.isBlank()) Gray else Color(0xFF333333)
                             )
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(
+                                onClick = {
+                                    prefs.deviceToken = null
+                                    prefs.deviceNickname = null
+                                    onReregister()
+                                },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                            ) {
+                                Text("Desvincular e re-registrar aparelho", color = Gray, fontSize = 12.sp)
+                            }
                         }
                     }
                 }

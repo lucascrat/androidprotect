@@ -144,6 +144,11 @@ fun GravadorApp() {
                     nav.navigate(Route.LOGIN) {
                         popUpTo(Route.MAIN) { inclusive = true }
                     }
+                },
+                onReregister = {
+                    nav.navigate(Route.NICKNAME) {
+                        popUpTo(Route.MAIN) { inclusive = true }
+                    }
                 }
             )
         }
@@ -156,7 +161,7 @@ private data class Tab(val route: String, val label: Int, val icon: androidx.com
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(onLoginRequired: () -> Unit, onLogout: () -> Unit) {
+fun MainScreen(onLoginRequired: () -> Unit, onLogout: () -> Unit, onReregister: () -> Unit) {
     val tabNav = rememberNavController()
     val tabs = listOf(
         Tab("recorder", R.string.tab_recorder, Icons.Default.Mic),
@@ -222,7 +227,8 @@ fun MainScreen(onLoginRequired: () -> Unit, onLogout: () -> Unit) {
                 composable("settings") {
                     SettingsScreen(
                         onLoginRequired = onLoginRequired,
-                        onLogout = onLogout
+                        onLogout = onLogout,
+                        onReregister = onReregister
                     )
                 }
             }
