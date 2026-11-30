@@ -343,6 +343,15 @@
                     </button>
                 </nav>
 
+                <!-- Gravador App -->
+                <div class="snav-section-label">APP GRAVADOR</div>
+                <nav class="snav-list">
+                    <button class="snav-item" data-nav="gravador" onclick="sidebarNav('gravador')">
+                        <i class="fa-solid fa-microphone"></i>
+                        <span>Aparelhos / Áudios</span>
+                    </button>
+                </nav>
+
                 <!-- Conta -->
                 <div class="snav-section-label">CONTA</div>
                 <nav class="snav-list">
@@ -1822,6 +1831,190 @@
         <button class="dp-modal-btn dp-modal-save" onclick="saveDeviceRename()">Salvar</button>
     </div>
 </div>
+
+<!-- ══════════ Gravador Panel ══════════ -->
+<div class="grv-overlay" id="grv-overlay" onclick="closeGravadorPanel()"></div>
+<div class="grv-panel" id="grv-panel">
+  <div class="grv-header">
+    <h3><i class="fa-solid fa-microphone" style="color:#cc0000"></i> App Gravador — Aparelhos</h3>
+    <button class="grv-close" onclick="closeGravadorPanel()"><i class="fa-solid fa-xmark"></i></button>
+  </div>
+  <div class="grv-body" id="grv-body">
+    <div class="grv-loading" id="grv-loading"><i class="fa-solid fa-spinner fa-spin"></i> Carregando…</div>
+    <div class="grv-empty" id="grv-empty" style="display:none">
+      <i class="fa-solid fa-microphone-slash" style="font-size:2rem;color:#666;margin-bottom:12px"></i>
+      <p>Nenhum aparelho registrado ainda.</p>
+      <p style="font-size:0.82rem;color:#888;margin-top:4px">Instale o App Gravador, entre com sua conta e dê um apelido ao aparelho.</p>
+    </div>
+    <div class="grv-devices" id="grv-devices"></div>
+  </div>
+</div>
+
+<style>
+.grv-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1500;display:none}
+.grv-overlay.open{display:block}
+.grv-panel{position:fixed;right:0;top:0;bottom:0;width:min(480px,100vw);background:#1a1a2e;border-left:1px solid rgba(255,255,255,.08);z-index:1501;display:flex;flex-direction:column;transform:translateX(100%);transition:transform .28s cubic-bezier(.4,0,.2,1)}
+.grv-panel.open{transform:translateX(0)}
+.grv-header{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid rgba(255,255,255,.08)}
+.grv-header h3{margin:0;font-size:1rem;font-weight:600;color:#fff;flex:1}
+.grv-close{background:none;border:none;color:#aaa;cursor:pointer;font-size:1.1rem;padding:4px 8px;border-radius:6px}
+.grv-close:hover{color:#fff;background:rgba(255,255,255,.08)}
+.grv-body{flex:1;overflow-y:auto;padding:16px}
+.grv-loading,.grv-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 16px;color:#888;text-align:center;gap:8px}
+.grv-device-card{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.grv-device-name{font-size:1rem;font-weight:600;color:#fff;display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.grv-device-name i{color:#cc0000}
+.grv-device-meta{font-size:0.75rem;color:#888;margin-bottom:12px}
+.grv-audios-label{font-size:0.72rem;font-weight:700;color:#aaa;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
+.grv-audio-row{display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(255,255,255,.03);border-radius:8px;margin-bottom:6px}
+.grv-audio-name{flex:1;font-size:0.78rem;color:#ccc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grv-audio-time{font-size:0.72rem;color:#666;white-space:nowrap}
+.grv-play-btn{background:#cc0000;border:none;color:#fff;border-radius:50%;width:30px;height:30px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:0.7rem;flex-shrink:0}
+.grv-play-btn:hover{background:#e00000}
+.grv-play-btn.playing{background:#333}
+.grv-no-audio{font-size:0.8rem;color:#666;padding:4px 0}
+.grv-audio-player-wrap{margin-top:8px;padding:8px 10px;background:rgba(0,0,0,.3);border-radius:8px}
+.grv-audio-player-wrap audio{width:100%;height:32px}
+.grv-audio-player-wrap .grv-np-label{font-size:0.72rem;color:#cc0000;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grv-reload-btn{background:rgba(204,0,0,.15);border:1px solid rgba(204,0,0,.3);color:#cc0000;border-radius:8px;padding:6px 14px;font-size:0.82rem;cursor:pointer;margin-bottom:14px;display:flex;align-items:center;gap:6px}
+.grv-reload-btn:hover{background:rgba(204,0,0,.25)}
+</style>
+
+<script>
+(function(){
+  let grvOpen = false;
+  let grvData = [];
+  let currentAudio = null;
+  let currentBtn   = null;
+
+  function fmt(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    return d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  }
+
+  function fmtSize(bytes) {
+    if (!bytes) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes/1024).toFixed(0) + ' KB';
+    return (bytes/1048576).toFixed(1) + ' MB';
+  }
+
+  function renderDevices(devices) {
+    const container = document.getElementById('grv-devices');
+    const emptyEl   = document.getElementById('grv-empty');
+    container.innerHTML = '';
+    if (!devices || devices.length === 0) { emptyEl.style.display = ''; return; }
+    emptyEl.style.display = 'none';
+
+    devices.forEach(dev => {
+      const card = document.createElement('div');
+      card.className = 'grv-device-card';
+
+      const audios = dev.audios || [];
+      const audiosHtml = audios.length === 0
+        ? '<div class="grv-no-audio">Nenhuma gravação ainda.</div>'
+        : audios.map((a, idx) => `
+          <div class="grv-audio-row" id="grv-row-${dev.deviceToken}-${idx}">
+            <button class="grv-play-btn" id="grv-btn-${dev.deviceToken}-${idx}"
+              onclick="grvPlay(${JSON.stringify(a.url)}, ${JSON.stringify(dev.deviceToken)}, ${idx}, ${JSON.stringify(a.name)})">
+              <i class="fa-solid fa-play"></i>
+            </button>
+            <span class="grv-audio-name" title="${a.name}">${a.name}</span>
+            <span class="grv-audio-time">${fmt(a.createdAt)} ${fmtSize(a.size)}</span>
+          </div>`).join('');
+
+      card.innerHTML = `
+        <div class="grv-device-name"><i class="fa-solid fa-microphone"></i>${dev.nickname}</div>
+        <div class="grv-device-meta">
+          Registrado em ${fmt(dev.createdAt)}
+          ${dev.lastAudioAt ? ' · Último áudio ' + fmt(dev.lastAudioAt) : ''}
+          · ${audios.length} gravação(ões)
+        </div>
+        <div class="grv-audios-label"><i class="fa-solid fa-waveform-lines"></i> Gravações de Áudio</div>
+        ${audiosHtml}
+        <div class="grv-audio-player-wrap" id="grv-player-${dev.deviceToken}" style="display:none">
+          <div class="grv-np-label" id="grv-np-${dev.deviceToken}"></div>
+          <audio id="grv-audio-${dev.deviceToken}" controls preload="none"></audio>
+        </div>`;
+      container.appendChild(card);
+    });
+  }
+
+  window.grvPlay = function(url, deviceToken, idx, name) {
+    // Stop previous
+    if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+    if (currentBtn)   { currentBtn.innerHTML = '<i class="fa-solid fa-play"></i>'; currentBtn.classList.remove('playing'); currentBtn = null; }
+    // Hide all players
+    document.querySelectorAll('[id^="grv-player-"]').forEach(p => p.style.display = 'none');
+
+    const audio   = document.getElementById('grv-audio-' + deviceToken);
+    const player  = document.getElementById('grv-player-' + deviceToken);
+    const npLabel = document.getElementById('grv-np-' + deviceToken);
+    const btn     = document.getElementById('grv-btn-' + deviceToken + '-' + idx);
+
+    if (!audio || !player) return;
+    audio.src = url;
+    npLabel.textContent = '♪ ' + name;
+    player.style.display = '';
+    audio.play().catch(()=>{});
+    currentAudio = audio;
+    currentBtn = btn;
+    if (btn) { btn.innerHTML = '<i class="fa-solid fa-stop"></i>'; btn.classList.add('playing'); }
+    audio.onended = () => {
+      btn.innerHTML = '<i class="fa-solid fa-play"></i>'; btn.classList.remove('playing');
+      currentAudio = null; currentBtn = null;
+    };
+  };
+
+  async function loadGravadorDevices() {
+    const loadingEl = document.getElementById('grv-loading');
+    const emptyEl   = document.getElementById('grv-empty');
+    loadingEl.style.display = '';
+    emptyEl.style.display   = 'none';
+    document.getElementById('grv-devices').innerHTML = '';
+
+    try {
+      const token = localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
+      const res   = await fetch('/api/gravador/my-devices', { headers: { Authorization: 'Bearer ' + token } });
+      const data  = await res.json();
+      loadingEl.style.display = 'none';
+      grvData = Array.isArray(data) ? data : [];
+      renderDevices(grvData);
+    } catch(e) {
+      loadingEl.innerHTML = '<span style="color:#e55">Erro ao carregar: ' + e.message + '</span>';
+    }
+  }
+
+  window.openGravadorPanel = function() {
+    document.getElementById('grv-overlay').classList.add('open');
+    document.getElementById('grv-panel').classList.add('open');
+    grvOpen = true;
+    loadGravadorDevices();
+  };
+
+  window.closeGravadorPanel = function() {
+    document.getElementById('grv-overlay').classList.remove('open');
+    document.getElementById('grv-panel').classList.remove('open');
+    grvOpen = false;
+    if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+  };
+
+  // Hook sidebarNav for 'gravador'
+  const _origSnav = window.sidebarNav;
+  window.sidebarNav = function(key, ...rest) {
+    if (key === 'gravador') {
+      openGravadorPanel();
+      document.querySelectorAll('.snav-item').forEach(el => el.classList.remove('active'));
+      const btn = document.querySelector('.snav-item[data-nav="gravador"]');
+      if (btn) btn.classList.add('active');
+      if (typeof closeSidebar === 'function') closeSidebar();
+      return;
+    }
+    if (typeof _origSnav === 'function') return _origSnav(key, ...rest);
+  };
+})();
+</script>
 
 </body>
 </html>

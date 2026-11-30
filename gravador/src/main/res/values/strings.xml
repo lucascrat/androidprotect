@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gravador</string>
+    <string name="tab_recorder">Gravador</string>
+    <string name="tab_player">Leitor</string>
+    <string name="tab_settings">Configurações</string>
+    <string name="press_to_record">Prima o botão para gravar</string>
+    <string name="recording">A gravar…</string>
+    <string name="no_recordings">Sem gravações</string>
+    <string name="start_recording">Iniciar gravação</string>
+    <string name="change_settings">Alterar definições</string>
+    <string name="notification_channel_name">Gravador em execução</string>
+    <string name="notification_recording">Gravação em curso</string>
+    <string name="notification_tap_to_stop">Toque para parar</string>
+    <string name="permission_mic_title">Permissão de microfone</string>
+    <string name="permission_mic_message">O Gravador precisa de acesso ao microfone para gravar áudio.</string>
+    <string name="permission_notif_title">Permissão de notificações</string>
+    <string name="permission_notif_message">Necessário para mostrar o estado da gravação em segundo plano.</string>
+    <string name="grant">Conceder</string>
+    <string name="cancel">Cancelar</string>
+    <string name="login">Entrar</string>
+    <string name="register">Criar conta</string>
+    <string name="email">E-mail</string>
+    <string name="password">Senha</string>
+    <string name="name">Nome</string>
+    <string name="no_account">Não tem conta?</string>
+    <string name="has_account">Já tem conta?</string>
+    <string name="sign_in_here">Entrar aqui</string>
+    <string name="register_here">Cadastrar aqui</string>
+    <string name="skip">Usar sem conta</string>
+    <string name="linked_panel">Vinculado ao painel</string>
+    <string name="not_linked">Modo local</string>
+    <string name="logout">Sair da conta</string>
+    <string name="uploading">Enviando…</string>
+    <string name="upload_ok">Enviado ao painel!</string>
+    <string name="upload_fail">Salvo localmente</string>
+    <string name="delete">Excluir</string>
+    <string name="play">Reproduzir</string>
+    <string name="stop">Parar</string>
+    <string name="format_info">AAC (m4a) · 16 kHz · 128 kbps · Mono</string>
+    <string name="device_nickname">Apelido do aparelho</string>
+    <string name="nickname_hint">Ex: Meu Celular, Trabalho, Casa…</string>
+    <string name="save_nickname">Salvar apelido</string>
+    <string name="skip_nickname">Pular — usar nome do modelo</string>
+</resources>
