@@ -1977,7 +1977,12 @@
     try {
       const token = localStorage.getItem('ap_token') || localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
       const res   = await fetch('/api/gravador/my-devices', { headers: { Authorization: 'Bearer ' + token } });
-      const data  = await res.json();
+      if (res.status === 401) {
+        loadingEl.innerHTML = '<span style="color:#e55">Sessão expirada. <a href="/login.html" style="color:#e55;text-decoration:underline">Faça login novamente.</a></span>';
+        return;
+      }
+      const text = await res.text();
+      const data = text ? JSON.parse(text) : [];
       loadingEl.style.display = 'none';
       grvData = Array.isArray(data) ? data : [];
       renderDevices(grvData);
