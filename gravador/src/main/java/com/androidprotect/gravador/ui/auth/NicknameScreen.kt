@@ -37,8 +37,8 @@ fun NicknameScreen(onDone: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
-    fun save(nick: String) {
-        val token = prefs.sessionToken ?: run { error = "Sessão expirada"; return }
+    fun register(nick: String) {
+        val token = prefs.sessionToken ?: run { error = "Sessão expirada. Faça login novamente."; return }
         if (nick.isBlank()) { error = "Informe um apelido"; return }
         loading = true; error = ""
         scope.launch {
@@ -48,25 +48,10 @@ fun NicknameScreen(onDone: () -> Unit) {
                 prefs.deviceNickname = r.data.second
                 onDone()
             } else {
-                error = (r as? ApiResult.Error)?.message ?: "Erro ao registrar"
+                error = (r as? ApiResult.Error)?.message ?: "Erro ao registrar aparelho"
             }
             loading = false
         }
-    }
-
-    fun skip() {
-        val token = prefs.sessionToken
-        val autoName = android.os.Build.MODEL.take(50)
-        if (!token.isNullOrBlank()) {
-            scope.launch {
-                val r = ApiService.registerDevice(token, autoName, prefs.deviceToken)
-                if (r is ApiResult.Success) {
-                    prefs.deviceToken = r.data.first
-                    prefs.deviceNickname = r.data.second
-                }
-            }
-        }
-        onDone()
     }
 
     Column(
@@ -122,7 +107,7 @@ fun NicknameScreen(onDone: () -> Unit) {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = {
                 focus.clearFocus()
-                save(nickname)
+                register(nickname)
             }),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = Red,
@@ -144,7 +129,7 @@ fun NicknameScreen(onDone: () -> Unit) {
         Spacer(Modifier.height(24.dp))
 
         Button(
-            onClick = { focus.clearFocus(); save(nickname) },
+            onClick = { focus.clearFocus(); register(nickname) },
             enabled = !loading,
             modifier = Modifier
                 .fillMaxWidth()
@@ -165,7 +150,7 @@ fun NicknameScreen(onDone: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        TextButton(onClick = { skip() }) {
+        TextButton(onClick = { register(android.os.Build.MODEL.take(50)) }, enabled = !loading) {
             Text("Pular — usar nome do modelo", color = Gray, fontSize = 14.sp)
         }
     }

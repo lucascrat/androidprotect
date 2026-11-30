@@ -69,18 +69,20 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         stopPlayback()
         _playingFile.value = file
         _progressMs.value = 0L
-        player = MediaPlayer().apply {
-            setDataSource(file.absolutePath)
-            prepare()
-            start()
-            setOnCompletionListener { stopPlayback() }
-        }
-        progressJob = viewModelScope.launch {
-            while (isActive) {
-                _progressMs.value = player?.currentPosition?.toLong() ?: 0L
-                delay(200)
+        val mp = MediaPlayer()
+        player = mp
+        mp.setDataSource(file.absolutePath)
+        mp.setOnPreparedListener { prepared ->
+            prepared.start()
+            progressJob = viewModelScope.launch {
+                while (isActive) {
+                    _progressMs.value = player?.currentPosition?.toLong() ?: 0L
+                    delay(200)
+                }
             }
         }
+        mp.setOnCompletionListener { stopPlayback() }
+        mp.prepareAsync()
     }
 
     fun stopPlayback() {
