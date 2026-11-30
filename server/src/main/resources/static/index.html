@@ -1975,7 +1975,7 @@
     document.getElementById('grv-devices').innerHTML = '';
 
     try {
-      const token = localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
+      const token = localStorage.getItem('ap_token') || localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
       const res   = await fetch('/api/gravador/my-devices', { headers: { Authorization: 'Bearer ' + token } });
       const data  = await res.json();
       loadingEl.style.display = 'none';
