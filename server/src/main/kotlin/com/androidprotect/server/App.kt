@@ -903,15 +903,27 @@ fun main() {
                 }
                 val existingToken = body["deviceToken"]?.trim()
                 val deviceToken = if (!existingToken.isNullOrBlank()) {
-                    // Rename existing device
+                    // Try to rename existing device; if stale/not found, create a new one
                     val updated = transaction {
                         GravadorDevicesTable.update({
                             (GravadorDevicesTable.deviceToken eq existingToken) and
                             (GravadorDevicesTable.ownerId eq userId)
                         }) { it[GravadorDevicesTable.nickname] = nickname }
                     }
-                    if (updated == 0) return@post call.respond(io.ktor.http.HttpStatusCode.NotFound, mapOf("error" to "Aparelho não encontrado"))
-                    existingToken
+                    if (updated > 0) {
+                        existingToken
+                    } else {
+                        val newToken = UUID.randomUUID().toString().replace("-", "")
+                        transaction {
+                            GravadorDevicesTable.insert {
+                                it[GravadorDevicesTable.deviceToken] = newToken
+                                it[GravadorDevicesTable.ownerId]     = userId
+                                it[GravadorDevicesTable.nickname]    = nickname
+                                it[GravadorDevicesTable.createdAt]   = System.currentTimeMillis()
+                            }
+                        }
+                        newToken
+                    }
                 } else {
                     // Create new device
                     val newToken = UUID.randomUUID().toString().replace("-", "")

@@ -1,6 +1,5 @@
 package com.androidprotect.gravador.ui.auth
 
-import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,90 +12,46 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.androidprotect.gravador.data.ApiResult
 import com.androidprotect.gravador.data.ApiService
 import com.androidprotect.gravador.data.PrefsManager
 import com.androidprotect.gravador.ui.theme.Gray
 import com.androidprotect.gravador.ui.theme.Red
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-sealed class NicknameState {
-    object Idle : NicknameState()
-    object Loading : NicknameState()
-    object Success : NicknameState()
-    data class Error(val message: String) : NicknameState()
-}
-
-class NicknameViewModel(app: Application) : AndroidViewModel(app) {
-    private val prefs = PrefsManager(app)
-    private val _state = MutableStateFlow<NicknameState>(NicknameState.Idle)
-    val state: StateFlow<NicknameState> = _state
-
-    fun save(nickname: String) {
-        val token = prefs.sessionToken ?: run {
-            _state.value = NicknameState.Error("Sessão expirada")
-            return
-        }
-        if (nickname.isBlank()) {
-            _state.value = NicknameState.Error("Informe um apelido")
-            return
-        }
-        _state.value = NicknameState.Loading
-        viewModelScope.launch {
-            val existing = prefs.deviceToken
-            when (val r = ApiService.registerDevice(token, nickname.trim(), existing)) {
-                is ApiResult.Success -> {
-                    prefs.deviceToken    = r.data.first
-                    prefs.deviceNickname = r.data.second
-                    _state.value = NicknameState.Success
-                }
-                is ApiResult.Error -> _state.value = NicknameState.Error(r.message)
-            }
-        }
-    }
-
-    fun skip() {
-        // Register with device model name as nickname if no deviceToken yet
-        if (prefs.deviceToken.isNullOrBlank()) {
-            val token = prefs.sessionToken ?: return
-            val autoName = android.os.Build.MODEL.take(50)
-            viewModelScope.launch {
-                when (val r = ApiService.registerDevice(token, autoName, null)) {
-                    is ApiResult.Success -> {
-                        prefs.deviceToken    = r.data.first
-                        prefs.deviceNickname = r.data.second
-                    }
-                    else -> {}
-                }
-            }
-        }
-    }
-
-    fun reset() { _state.value = NicknameState.Idle }
-}
-
 @Composable
-fun NicknameScreen(
-    onDone: () -> Unit,
-    vm: NicknameViewModel = viewModel()
-) {
-    val state by vm.state.collectAsState()
+fun NicknameScreen(onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val prefs = remember { PrefsManager(ctx) }
+    val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    var nickname by remember { mutableStateOf("") }
 
-    LaunchedEffect(state) {
-        if (state is NicknameState.Success) onDone()
+    var nickname by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    fun register(nick: String) {
+        val token = prefs.sessionToken ?: run { error = "Sessão expirada. Faça login novamente."; return }
+        if (nick.isBlank()) { error = "Informe um apelido"; return }
+        loading = true; error = ""
+        scope.launch {
+            val r = ApiService.registerDevice(token, nick.trim(), prefs.deviceToken)
+            if (r is ApiResult.Success) {
+                prefs.deviceToken = r.data.first
+                prefs.deviceNickname = r.data.second
+                onDone()
+            } else {
+                error = (r as? ApiResult.Error)?.message ?: "Erro ao registrar aparelho"
+            }
+            loading = false
+        }
     }
 
     Column(
@@ -144,7 +99,7 @@ fun NicknameScreen(
 
         OutlinedTextField(
             value = nickname,
-            onValueChange = { nickname = it; vm.reset() },
+            onValueChange = { nickname = it; error = "" },
             label = { Text("Apelido do aparelho") },
             placeholder = { Text("Ex: Meu Celular, Trabalho, Casa…", color = Gray) },
             singleLine = true,
@@ -152,18 +107,19 @@ fun NicknameScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = {
                 focus.clearFocus()
-                vm.save(nickname)
+                register(nickname)
             }),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = Red,
                 focusedLabelColor = Red,
                 cursorColor = Red
-            )
+            ),
+            isError = error.isNotBlank()
         )
 
-        if (state is NicknameState.Error) {
+        if (error.isNotBlank()) {
             Text(
-                text = (state as NicknameState.Error).message,
+                text = error,
                 color = MaterialTheme.colorScheme.error,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 8.dp)
@@ -173,14 +129,20 @@ fun NicknameScreen(
         Spacer(Modifier.height(24.dp))
 
         Button(
-            onClick = { focus.clearFocus(); vm.save(nickname) },
-            enabled = state !is NicknameState.Loading,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
+            onClick = { focus.clearFocus(); register(nickname) },
+            enabled = !loading,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Red),
             shape = RoundedCornerShape(10.dp)
         ) {
-            if (state is NicknameState.Loading) {
-                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            if (loading) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp
+                )
             } else {
                 Text("Salvar apelido", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             }
@@ -188,7 +150,7 @@ fun NicknameScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        TextButton(onClick = { vm.skip(); onDone() }) {
+        TextButton(onClick = { register(android.os.Build.MODEL.take(50)) }, enabled = !loading) {
             Text("Pular — usar nome do modelo", color = Gray, fontSize = 14.sp)
         }
     }

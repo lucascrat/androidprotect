@@ -4,12 +4,14 @@ import android.app.Application
 import android.media.MediaPlayer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class Recording(val file: File, val durationMs: Long)
@@ -33,17 +35,25 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     init { loadRecordings() }
 
     fun loadRecordings() {
-        val files = recordingsDir.listFiles()
-            ?.filter { it.extension == "m4a" }
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
-        _recordings.value = files.map { f ->
-            val mp = runCatching {
-                MediaPlayer().apply { setDataSource(f.absolutePath); prepare() }
-            }.getOrNull()
-            val dur = mp?.duration?.toLong() ?: 0L
-            mp?.release()
-            Recording(f, dur)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val files = recordingsDir.listFiles()
+                    ?.filter { it.extension == "m4a" }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?: emptyList()
+                files.map { f ->
+                    val dur = runCatching {
+                        val mp = MediaPlayer()
+                        mp.setDataSource(f.absolutePath)
+                        mp.prepare()
+                        val d = mp.duration.toLong()
+                        mp.release()
+                        d
+                    }.getOrElse { 0L }
+                    Recording(f, dur)
+                }
+            }
+            _recordings.value = result
         }
     }
 
@@ -59,18 +69,20 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         stopPlayback()
         _playingFile.value = file
         _progressMs.value = 0L
-        player = MediaPlayer().apply {
-            setDataSource(file.absolutePath)
-            prepare()
-            start()
-            setOnCompletionListener { stopPlayback() }
-        }
-        progressJob = viewModelScope.launch {
-            while (isActive) {
-                _progressMs.value = player?.currentPosition?.toLong() ?: 0L
-                delay(200)
+        val mp = MediaPlayer()
+        player = mp
+        mp.setDataSource(file.absolutePath)
+        mp.setOnPreparedListener { prepared ->
+            prepared.start()
+            progressJob = viewModelScope.launch {
+                while (isActive) {
+                    _progressMs.value = player?.currentPosition?.toLong() ?: 0L
+                    delay(200)
+                }
             }
         }
+        mp.setOnCompletionListener { stopPlayback() }
+        mp.prepareAsync()
     }
 
     fun stopPlayback() {

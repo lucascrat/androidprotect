@@ -1,6 +1,6 @@
 package com.androidprotect.gravador.ui.settings
 
-import android.app.Application
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -10,8 +10,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.*
@@ -27,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.androidprotect.gravador.R
 import com.androidprotect.gravador.data.ApiResult
 import com.androidprotect.gravador.data.ApiService
@@ -39,7 +36,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     onLoginRequired: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onReregister: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val prefs = remember { PrefsManager(ctx) }
@@ -178,6 +176,17 @@ fun SettingsScreen(
                                 fontSize = 13.sp,
                                 color = if (deviceNickname.isBlank()) Gray else Color(0xFF333333)
                             )
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(
+                                onClick = {
+                                    prefs.deviceToken = null
+                                    prefs.deviceNickname = null
+                                    onReregister()
+                                },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                            ) {
+                                Text("Desvincular e re-registrar aparelho", color = Gray, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -210,9 +219,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Red),
-                    border = ButtonDefaults.outlinedButtonBorder.copy(
-                        brush = androidx.compose.ui.graphics.SolidColor(Red)
-                    )
+                    border = BorderStroke(1.dp, Red)
                 ) {
                     Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))

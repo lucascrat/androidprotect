@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.androidprotect.gravador.util.ExternalSaver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 sealed class UploadState {
@@ -80,7 +83,12 @@ class RecorderViewModel(app: Application) : AndroidViewModel(app) {
             timerJob?.cancel()
             _elapsedMs.value = 0L
             _waveform.value = List(60) { 0 }
-            if (file != null) maybeUpload(file)
+            if (file != null) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    ExternalSaver.copyToPublicMusic(getApplication(), file)
+                }
+                maybeUpload(file)
+            }
         } else {
             _uploadState.value = UploadState.Idle
             val file = svc.startRecording(recordingsDir) ?: return
