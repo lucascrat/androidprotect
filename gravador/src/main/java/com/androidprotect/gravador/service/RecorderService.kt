@@ -40,7 +40,12 @@ class RecorderService : Service() {
                 val amp = recorder?.maxAmplitude ?: 0
                 amplitudeListener?.invoke(amp)
             }
-            Thread.sleep(80)
+            try {
+                Thread.sleep(80)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
         }
     }
 
