@@ -101,10 +101,12 @@ object ApiService {
                     .post(bodyJson)
                     .build()
                 val resp = client.newCall(req).execute()
-                val json = JSONObject(resp.body!!.string())
+                val raw = resp.body!!.string()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
                 if (!resp.isSuccessful) {
-                    return@runCatching ApiResult.Error(json.optString("error", "Erro ao registrar aparelho"))
+                    return@runCatching ApiResult.Error(json?.optString("error", null) ?: "Erro ao registrar aparelho (${resp.code})")
                 }
+                if (json == null) return@runCatching ApiResult.Error("Resposta inválida do servidor")
                 ApiResult.Success(Pair(json.getString("deviceToken"), json.getString("nickname")))
             }.getOrElse { ApiResult.Error(it.message ?: "Erro de conexão") }
         }

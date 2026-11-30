@@ -96,42 +96,6 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(32.dp))
 
-            // Panel link status card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isLoggedIn) Color(0xFFFFEBEE) else Color(0xFFF5F5F5)
-                )
-            ) {
-                Row(
-                    Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isLoggedIn) Icons.Default.Link else Icons.Default.LinkOff,
-                        contentDescription = null,
-                        tint = if (isLoggedIn) Red else Gray
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = if (isLoggedIn) stringResource(R.string.linked_panel)
-                            else stringResource(R.string.not_linked),
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = if (isLoggedIn)
-                                "Gravações enviadas ao painel automaticamente"
-                            else "Entre com sua conta para sincronizar",
-                            fontSize = 12.sp, color = Gray
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
             // Device nickname card
             if (isLoggedIn) {
                 Card(
