@@ -26,7 +26,7 @@ sealed class ApiResult<out T> {
 
 object ApiService {
 
-    private const val BASE_URL = "https://appbr.pro"
+    private const val BASE_URL = "https://androidprotect.appbr.pro"
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
