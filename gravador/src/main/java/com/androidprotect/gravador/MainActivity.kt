@@ -58,6 +58,9 @@ class MainActivity : ComponentActivity() {
     private fun requestPermissions() {
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
