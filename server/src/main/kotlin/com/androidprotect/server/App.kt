@@ -967,24 +967,54 @@ fun main() {
                         .orderBy(GravadorDevicesTable.createdAt, org.jetbrains.exposed.sql.SortOrder.DESC)
                         .toList()
                 }
+                val r2 = s3Client
+                data class AudioEntry(val name: String, val url: String, val size: Long, val createdAt: Long)
                 val jsonArray = buildJsonArray {
                     for (row in rows) {
                         val dt = row[GravadorDevicesTable.deviceToken]
-                        val audioDir = File("uploads/$dt/audio")
-                        val audioFiles = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
+                        val audioEntries: List<AudioEntry> = if (r2 != null) {
+                            // R2 armazenamento: listar do bucket (arquivos locais são deletados após upload)
+                            try {
+                                val prefix = "uploads/$dt/audio/"
+                                val listReq = ListObjectsV2Request.builder()
+                                    .bucket(r2BucketName)
+                                    .prefix(prefix)
+                                    .build()
+                                r2.listObjectsV2(listReq).contents()
+                                    .filter { it.key().substringAfterLast("/").isNotBlank() }
+                                    .sortedByDescending { it.lastModified().toEpochMilli() }
+                                    .map { obj ->
+                                        AudioEntry(
+                                            name = obj.key().substringAfterLast("/"),
+                                            url  = "$r2PublicUrl/${obj.key()}",
+                                            size = obj.size(),
+                                            createdAt = obj.lastModified().toEpochMilli()
+                                        )
+                                    }
+                            } catch (e: Exception) {
+                                println("my-devices R2 list error for $dt: ${e.message}")
+                                emptyList()
+                            }
+                        } else {
+                            // Armazenamento local
+                            val audioDir = File("uploads/$dt/audio")
+                            audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }?.map { f ->
+                                AudioEntry(f.name, "/uploads/$dt/audio/${f.name}", f.length(), f.lastModified())
+                            } ?: emptyList()
+                        }
                         addJsonObject {
                             put("deviceToken", dt)
                             put("nickname", row[GravadorDevicesTable.nickname])
                             put("createdAt", row[GravadorDevicesTable.createdAt])
                             put("lastAudioAt", row[GravadorDevicesTable.lastAudioAt] ?: 0L)
-                            put("audioCount", audioFiles.size)
+                            put("audioCount", audioEntries.size)
                             put("audios", buildJsonArray {
-                                for (f in audioFiles) {
+                                for (a in audioEntries) {
                                     addJsonObject {
-                                        put("name", f.name)
-                                        put("url", "/uploads/$dt/audio/${f.name}")
-                                        put("size", f.length())
-                                        put("createdAt", f.lastModified())
+                                        put("name", a.name)
+                                        put("url", a.url)
+                                        put("size", a.size)
+                                        put("createdAt", a.createdAt)
                                     }
                                 }
                             })
