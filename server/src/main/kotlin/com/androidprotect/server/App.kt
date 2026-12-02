@@ -967,23 +967,31 @@ fun main() {
                         .orderBy(GravadorDevicesTable.createdAt, org.jetbrains.exposed.sql.SortOrder.DESC)
                         .toList()
                 }
-                val devices = rows.map { row ->
-                    val dt = row[GravadorDevicesTable.deviceToken]
-                    val audioDir = File("uploads/$dt/audio")
-                    val audioFiles = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
-                    val audioList = audioFiles.map { f ->
-                        mapOf("name" to f.name, "url" to "/uploads/$dt/audio/${f.name}", "size" to f.length(), "createdAt" to f.lastModified())
+                val jsonArray = buildJsonArray {
+                    for (row in rows) {
+                        val dt = row[GravadorDevicesTable.deviceToken]
+                        val audioDir = File("uploads/$dt/audio")
+                        val audioFiles = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
+                        addJsonObject {
+                            put("deviceToken", dt)
+                            put("nickname", row[GravadorDevicesTable.nickname])
+                            put("createdAt", row[GravadorDevicesTable.createdAt])
+                            put("lastAudioAt", row[GravadorDevicesTable.lastAudioAt] ?: 0L)
+                            put("audioCount", audioFiles.size)
+                            put("audios", buildJsonArray {
+                                for (f in audioFiles) {
+                                    addJsonObject {
+                                        put("name", f.name)
+                                        put("url", "/uploads/$dt/audio/${f.name}")
+                                        put("size", f.length())
+                                        put("createdAt", f.lastModified())
+                                    }
+                                }
+                            })
+                        }
                     }
-                    mapOf(
-                        "deviceToken" to dt,
-                        "nickname"    to row[GravadorDevicesTable.nickname],
-                        "createdAt"   to row[GravadorDevicesTable.createdAt],
-                        "lastAudioAt" to (row[GravadorDevicesTable.lastAudioAt] ?: 0L),
-                        "audioCount"  to audioFiles.size,
-                        "audios"      to audioList
-                    )
                 }
-                call.respond(devices)
+                call.respondText(Json.encodeToString(jsonArray), io.ktor.http.ContentType.Application.Json)
             }
 
             // ── Auth: Change Password ─────────────────────────────────────────
