@@ -1923,8 +1923,7 @@
         ? '<div class="grv-no-audio">Nenhuma gravação ainda.</div>'
         : audios.map((a, idx) => `
           <div class="grv-audio-row" id="grv-row-${dev.deviceToken}-${idx}">
-            <button class="grv-play-btn" id="grv-btn-${dev.deviceToken}-${idx}"
-              onclick="grvPlay(${JSON.stringify(a.url)}, ${JSON.stringify(dev.deviceToken)}, ${idx}, ${JSON.stringify(a.name)})">
+            <button class="grv-play-btn" id="grv-btn-${dev.deviceToken}-${idx}">
               <i class="fa-solid fa-play"></i>
             </button>
             <span class="grv-audio-name" title="${a.name}">${a.name}</span>
@@ -1939,10 +1938,10 @@
           · ${audios.length} gravação(ões)
         </div>
         <div class="grv-device-actions">
-          <button class="grv-btn-audio" onclick="grvToggleAudio(${JSON.stringify(dev.deviceToken)}, this)">
+          <button class="grv-btn-audio" id="grv-abtn-${dev.deviceToken}">
             <i class="fa-solid fa-headphones"></i> Áudio
           </button>
-          <button class="grv-btn-delete" onclick="grvDeleteDevice(${JSON.stringify(dev.deviceToken)}, ${JSON.stringify(dev.nickname)})">
+          <button class="grv-btn-delete" id="grv-dbtn-${dev.deviceToken}">
             <i class="fa-solid fa-trash"></i> Excluir
           </button>
         </div>
@@ -1954,7 +1953,22 @@
             <audio id="grv-audio-${dev.deviceToken}" controls preload="none"></audio>
           </div>
         </div>`;
+
       container.appendChild(card);
+
+      // Wire buttons via addEventListener — evita problema de aspas duplas em onclick inline
+      card.querySelector('#grv-abtn-' + dev.deviceToken).addEventListener('click', function() {
+        grvToggleAudio(dev.deviceToken, this);
+      });
+      card.querySelector('#grv-dbtn-' + dev.deviceToken).addEventListener('click', function() {
+        grvDeleteDevice(dev.deviceToken, dev.nickname);
+      });
+      audios.forEach((a, idx) => {
+        const btn = card.querySelector('#grv-btn-' + dev.deviceToken + '-' + idx);
+        if (btn) btn.addEventListener('click', function() {
+          grvPlay(a.url, dev.deviceToken, idx, a.name);
+        });
+      });
     });
   }
 
