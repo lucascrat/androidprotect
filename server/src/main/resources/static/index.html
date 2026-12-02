@@ -1885,6 +1885,15 @@
 .grv-btn-delete:hover{background:rgba(255,60,60,.22)}
 .grv-audios-wrap{overflow:hidden;transition:max-height .2s ease}
 .grv-audios-wrap.collapsed{display:none}
+.grv-btn-live{background:rgba(170,0,0,.13);border:1px solid rgba(170,0,0,.35);color:#bb1100;border-radius:8px;padding:7px 14px;font-size:0.82rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;flex:1;transition:background .15s}
+.grv-btn-live:hover{background:rgba(170,0,0,.24)}
+.grv-btn-live.active{background:rgba(204,0,0,.25);border-color:#cc0000;color:#ff4444}
+.grv-live-wrap{margin-top:12px;padding:10px 14px;background:rgba(170,0,0,.08);border:1px solid rgba(170,0,0,.22);border-radius:8px;display:none}
+.grv-live-wrap.open{display:block}
+.grv-live-indicator{display:flex;align-items:center;gap:8px;font-size:0.82rem;font-weight:600;color:#cc2200}
+.grv-live-dot{width:9px;height:9px;border-radius:50%;background:#cc0000;animation:grv-pulse 1.1s infinite}
+@keyframes grv-pulse{0%,100%{opacity:1}50%{opacity:.25}}
+.grv-live-status{font-size:0.75rem;color:#aaa;margin-top:5px}
 </style>
 
 <script>
@@ -1938,12 +1947,19 @@
           · ${audios.length} gravação(ões)
         </div>
         <div class="grv-device-actions">
+          <button class="grv-btn-live" id="grv-lbtn-${dev.deviceToken}">
+            <i class="fa-solid fa-microphone-lines"></i> Ouvir
+          </button>
           <button class="grv-btn-audio" id="grv-abtn-${dev.deviceToken}">
             <i class="fa-solid fa-headphones"></i> Áudio
           </button>
           <button class="grv-btn-delete" id="grv-dbtn-${dev.deviceToken}">
             <i class="fa-solid fa-trash"></i> Excluir
           </button>
+        </div>
+        <div class="grv-live-wrap" id="grv-live-${dev.deviceToken}">
+          <div class="grv-live-indicator"><span class="grv-live-dot"></span> AO VIVO</div>
+          <div class="grv-live-status" id="grv-live-status-${dev.deviceToken}">Aguardando o aparelho...</div>
         </div>
         <div class="grv-audios-wrap collapsed" id="grv-audios-${dev.deviceToken}">
           <div class="grv-audios-label" style="margin-top:12px"><i class="fa-solid fa-waveform-lines"></i> Gravações de Áudio</div>
@@ -1957,6 +1973,9 @@
       container.appendChild(card);
 
       // Wire buttons via addEventListener — evita problema de aspas duplas em onclick inline
+      card.querySelector('#grv-lbtn-' + dev.deviceToken).addEventListener('click', function() {
+        grvLiveToggle(dev.deviceToken, this);
+      });
       card.querySelector('#grv-abtn-' + dev.deviceToken).addEventListener('click', function() {
         grvToggleAudio(dev.deviceToken, this);
       });
@@ -2010,6 +2029,117 @@
         btn.innerHTML = '<i class="fa-solid fa-headphones" style="color:#cc0000"></i> Fechar';
       }
     }
+  };
+
+  // Live audio streaming state per device
+  const _liveState = {};
+
+  function _createWavBuffer(pcmBytes) {
+    const n = pcmBytes.length;
+    const buf = new ArrayBuffer(44 + n);
+    const v = new DataView(buf);
+    function ws(off, s) { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+    ws(0,'RIFF'); v.setUint32(4, 36 + n, true);
+    ws(8,'WAVE'); ws(12,'fmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true);   // PCM, mono
+    v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); // sampleRate, byteRate
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true);  // blockAlign, bitsPerSample
+    ws(36,'data'); v.setUint32(40, n, true);
+    new Uint8Array(buf).set(pcmBytes, 44);
+    return buf;
+  }
+
+  function _getToken() {
+    return localStorage.getItem('ap_token') || localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
+  }
+
+  window.grvLiveToggle = async function(deviceToken, btn) {
+    if (_liveState[deviceToken]) {
+      await grvLiveStop(deviceToken, btn);
+    } else {
+      await grvLiveStart(deviceToken, btn);
+    }
+  };
+
+  window.grvLiveStart = async function(deviceToken, btn) {
+    const token = _getToken();
+    try {
+      const r = await fetch('/api/gravador/live/start/' + encodeURIComponent(deviceToken), {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!r.ok) { alert('Erro ao iniciar escuta ao vivo'); return; }
+    } catch(e) { alert('Erro: ' + e.message); return; }
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    // Resume on iOS/Safari which requires user gesture
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    let nextTime = audioCtx.currentTime + 0.5;
+
+    const evtSource = new EventSource('/api/gravador/live/stream/' + encodeURIComponent(deviceToken) + '?token=' + encodeURIComponent(token));
+
+    const keepAliveTimer = setInterval(async () => {
+      await fetch('/api/gravador/live/start/' + encodeURIComponent(deviceToken), {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token }
+      }).catch(() => {});
+    }, 60_000);
+
+    _liveState[deviceToken] = { evtSource, audioCtx, keepAliveTimer, btn };
+
+    if (btn) { btn.innerHTML = '<i class="fa-solid fa-stop"></i> Parar'; btn.classList.add('active'); }
+    const liveWrap = document.getElementById('grv-live-' + deviceToken);
+    if (liveWrap) liveWrap.classList.add('open');
+
+    evtSource.onmessage = async (e) => {
+      if (!e.data || e.data === '' || e.data.startsWith(':')) return;
+      const st = _liveState[deviceToken];
+      if (!st) return;
+      const statusEl = document.getElementById('grv-live-status-' + deviceToken);
+      try {
+        const raw = atob(e.data);
+        const pcm = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) pcm[i] = raw.charCodeAt(i);
+        const wavBuf = _createWavBuffer(pcm);
+        const audioBuf = await st.audioCtx.decodeAudioData(wavBuf);
+        const src = st.audioCtx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(st.audioCtx.destination);
+        const now = st.audioCtx.currentTime;
+        if (nextTime < now + 0.05) nextTime = now + 0.1;
+        src.start(nextTime);
+        nextTime += audioBuf.duration;
+        if (statusEl) statusEl.textContent = 'Ouvindo ao vivo...';
+      } catch(err) {
+        console.error('live audio decode error', err);
+        if (statusEl) statusEl.textContent = 'Erro ao decodificar áudio';
+      }
+    };
+
+    evtSource.addEventListener('closed', () => { grvLiveStop(deviceToken, btn); });
+    evtSource.onerror = () => {
+      const statusEl = document.getElementById('grv-live-status-' + deviceToken);
+      if (statusEl && _liveState[deviceToken]) statusEl.textContent = 'Reconectando...';
+    };
+  };
+
+  window.grvLiveStop = async function(deviceToken, btn) {
+    const st = _liveState[deviceToken];
+    if (!st) return;
+    clearInterval(st.keepAliveTimer);
+    st.evtSource.close();
+    st.audioCtx.close().catch(() => {});
+    delete _liveState[deviceToken];
+
+    const token = _getToken();
+    await fetch('/api/gravador/live/start/' + encodeURIComponent(deviceToken), {
+      method: 'DELETE', headers: { Authorization: 'Bearer ' + token }
+    }).catch(() => {});
+
+    const liveWrap = document.getElementById('grv-live-' + deviceToken);
+    if (liveWrap) liveWrap.classList.remove('open');
+    const statusEl = document.getElementById('grv-live-status-' + deviceToken);
+    if (statusEl) statusEl.textContent = 'Aguardando o aparelho...';
+    const b = btn || (st.btn ? document.getElementById(st.btn.id) : null);
+    if (b) { b.innerHTML = '<i class="fa-solid fa-microphone-lines"></i> Ouvir'; b.classList.remove('active'); }
   };
 
   window.grvDeleteDevice = async function(deviceToken, nickname) {
@@ -2067,6 +2197,8 @@
     document.getElementById('grv-panel').classList.remove('open');
     grvOpen = false;
     if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+    // Stop any active live streams
+    Object.keys(_liveState).forEach(dt => grvLiveStop(dt, null));
   };
 
   // Hook sidebarNav for 'gravador'

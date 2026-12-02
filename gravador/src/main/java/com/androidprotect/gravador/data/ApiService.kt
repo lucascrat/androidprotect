@@ -131,6 +131,32 @@ object ApiService {
             }.getOrElse { ApiResult.Success(false) } // network error → don't redirect
         }
 
+    suspend fun checkLiveCommand(deviceToken: String, linkToken: String): String =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/gravador/live/command/$deviceToken?linkToken=$linkToken")
+                    .get()
+                    .build()
+                val resp = client.newCall(req).execute()
+                val json = org.json.JSONObject(resp.body!!.string())
+                if (json.optBoolean("stream")) "stream" else "idle"
+            }.getOrElse { "idle" }
+        }
+
+    suspend fun sendLiveChunk(deviceToken: String, linkToken: String, pcmBytes: ByteArray): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = pcmBytes.toRequestBody("application/octet-stream".toMediaType())
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/gravador/live/chunk/$deviceToken?linkToken=$linkToken")
+                    .post(body)
+                    .build()
+                val resp = client.newCall(req).execute()
+                resp.isSuccessful
+            }.getOrElse { false }
+        }
+
     suspend fun uploadAudio(deviceId: String, linkToken: String, file: File): ApiResult<String> =
         withContext(Dispatchers.IO) {
             runCatching {
