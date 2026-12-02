@@ -103,7 +103,7 @@ fun GravadorApp() {
             val token = prefs.sessionToken ?: return@LaunchedEffect
             val devToken = prefs.deviceToken ?: return@LaunchedEffect
             val result = ApiService.verifyDevice(token, devToken)
-            if (result is ApiResult.Error) {
+            if (result is ApiResult.Error && result.message == "not_found") {
                 prefs.deviceToken = null
                 prefs.deviceNickname = null
                 nav.navigate(Route.NICKNAME) {

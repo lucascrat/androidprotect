@@ -120,10 +120,15 @@ object ApiService {
                     .get()
                     .build()
                 val resp = client.newCall(req).execute()
-                resp.body?.string() // consume body
-                if (resp.isSuccessful) ApiResult.Success(true)
-                else ApiResult.Error("not_found")
-            }.getOrElse { ApiResult.Error(it.message ?: "Erro") }
+                val body = resp.body?.string() ?: ""
+                when {
+                    resp.isSuccessful -> ApiResult.Success(true)
+                    // Only treat as "not found" when server explicitly confirms the token is unknown
+                    resp.code == 404 && body.contains("Aparelho não encontrado") -> ApiResult.Error("not_found")
+                    // Any other error (network, 500, old-server 404, etc.) → assume valid, keep user on MAIN
+                    else -> ApiResult.Success(false)
+                }
+            }.getOrElse { ApiResult.Success(false) } // network error → don't redirect
         }
 
     suspend fun uploadAudio(deviceId: String, linkToken: String, file: File): ApiResult<String> =

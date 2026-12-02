@@ -994,6 +994,27 @@ fun main() {
                 call.respondText(Json.encodeToString(jsonArray), io.ktor.http.ContentType.Application.Json)
             }
 
+            // ── Gravador: Excluir aparelho ────────────────────────────────────
+            delete("/api/gravador/devices/{deviceToken}") {
+                val userId = getSessionUserId(call)
+                    ?: return@delete call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+                val deviceToken = call.parameters["deviceToken"]?.trim()
+                if (deviceToken.isNullOrBlank()) {
+                    return@delete call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "deviceToken obrigatório"))
+                }
+                val deleted = transaction {
+                    GravadorDevicesTable.deleteWhere {
+                        (GravadorDevicesTable.deviceToken eq deviceToken) and (GravadorDevicesTable.ownerId eq userId)
+                    }
+                }
+                if (deleted == 0) {
+                    call.respond(io.ktor.http.HttpStatusCode.NotFound, mapOf("error" to "Aparelho não encontrado"))
+                } else {
+                    File("uploads/$deviceToken").deleteRecursively()
+                    call.respond(mapOf("success" to true))
+                }
+            }
+
             // ── Auth: Change Password ─────────────────────────────────────────
             post("/api/auth/change-password") {
                 val userId = getSessionUserId(call)
