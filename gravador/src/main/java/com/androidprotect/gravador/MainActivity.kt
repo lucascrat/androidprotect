@@ -30,6 +30,7 @@ import androidx.navigation.compose.rememberNavController
 import com.androidprotect.gravador.data.ApiResult
 import com.androidprotect.gravador.data.ApiService
 import com.androidprotect.gravador.data.PrefsManager
+import com.androidprotect.gravador.service.LiveCommandService
 import com.androidprotect.gravador.service.RecorderService
 import com.androidprotect.gravador.ui.auth.LoginScreen
 import com.androidprotect.gravador.ui.auth.NicknameScreen
@@ -50,10 +51,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         requestPermissions()
+        startLiveCommandService()
 
         setContent {
             GravadorTheme {
                 GravadorApp()
+            }
+        }
+    }
+
+    private fun startLiveCommandService() {
+        val prefs = PrefsManager(this)
+        if (!prefs.deviceToken.isNullOrBlank() && !prefs.linkToken.isNullOrBlank()) {
+            val svc = Intent(this, LiveCommandService::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(svc)
+            } else {
+                startService(svc)
             }
         }
     }
