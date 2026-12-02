@@ -940,6 +940,23 @@ fun main() {
                 call.respond(mapOf("deviceToken" to deviceToken, "nickname" to nickname))
             }
 
+            // ── Gravador: Verificar se token de aparelho é válido ────────────
+            get("/api/gravador/verify-device") {
+                val userId = getSessionUserId(call)
+                    ?: return@get call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+                val deviceToken = call.request.queryParameters["deviceToken"]?.trim()
+                if (deviceToken.isNullOrBlank()) {
+                    return@get call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "deviceToken obrigatório"))
+                }
+                val exists = transaction {
+                    GravadorDevicesTable
+                        .select { (GravadorDevicesTable.deviceToken eq deviceToken) and (GravadorDevicesTable.ownerId eq userId) }
+                        .count() > 0
+                }
+                if (exists) call.respond(mapOf("valid" to true))
+                else call.respond(io.ktor.http.HttpStatusCode.NotFound, mapOf("error" to "Aparelho não encontrado"))
+            }
+
             // ── Gravador: Listar aparelhos do usuário ─────────────────────────
             get("/api/gravador/my-devices") {
                 val userId = getSessionUserId(call)
