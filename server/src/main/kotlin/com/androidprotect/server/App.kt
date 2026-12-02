@@ -40,6 +40,7 @@ import java.time.Duration
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.neq
@@ -74,6 +75,11 @@ val bannedDeviceIds = ConcurrentHashMap.newKeySet<String>()
 
 // deviceId -> last connection timestamp (debounce rapid reconnects)
 val deviceConnectTimestamps = ConcurrentHashMap<String, Long>()
+
+// Live audio streaming: deviceToken -> expiry timestamp (panel requested listening)
+val liveListenExpiry = ConcurrentHashMap<String, Long>()
+// Live audio streaming: deviceToken -> PCM chunk queue
+val liveChunkQueues = ConcurrentHashMap<String, LinkedBlockingQueue<ByteArray>>()
 
 // JSON configuration for packets ensuring defaults like packet type are always serialized
 val packetJson = Json { encodeDefaults = true }
@@ -1042,6 +1048,105 @@ fun main() {
                 } else {
                     File("uploads/$deviceToken").deleteRecursively()
                     call.respond(mapOf("success" to true))
+                }
+            }
+
+            // ── Gravador: Áudio ao vivo ───────────────────────────────────────
+            // Panel starts a live listen session
+            post("/api/gravador/live/start/{deviceToken}") {
+                val userId = getSessionUserId(call)
+                    ?: return@post call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+                val deviceToken = call.parameters["deviceToken"]?.trim()
+                    ?: return@post call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "deviceToken obrigatório"))
+                val owns = transaction {
+                    GravadorDevicesTable.select {
+                        (GravadorDevicesTable.deviceToken eq deviceToken) and (GravadorDevicesTable.ownerId eq userId)
+                    }.count() > 0
+                }
+                if (!owns) return@post call.respond(io.ktor.http.HttpStatusCode.Forbidden, mapOf("error" to "Acesso negado"))
+                liveListenExpiry[deviceToken] = System.currentTimeMillis() + 120_000L
+                liveChunkQueues.getOrPut(deviceToken) { LinkedBlockingQueue(200) }
+                call.respond(mapOf("ok" to true))
+            }
+
+            // Panel refreshes/stops the listen session
+            delete("/api/gravador/live/start/{deviceToken}") {
+                val userId = getSessionUserId(call)
+                    ?: return@delete call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+                val deviceToken = call.parameters["deviceToken"]?.trim()
+                    ?: return@delete call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "deviceToken obrigatório"))
+                liveListenExpiry.remove(deviceToken)
+                liveChunkQueues.remove(deviceToken)
+                call.respond(mapOf("ok" to true))
+            }
+
+            // App polls for command (linkToken auth — same as upload)
+            get("/api/gravador/live/command/{deviceToken}") {
+                val deviceToken = call.parameters["deviceToken"]?.trim()
+                    ?: return@get call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "deviceToken obrigatório"))
+                if (!assertUploadAllowed(call, deviceToken)) return@get
+                val expiry = liveListenExpiry[deviceToken] ?: 0L
+                val active = expiry > System.currentTimeMillis()
+                call.respond(mapOf("stream" to active))
+            }
+
+            // App sends a PCM chunk (linkToken auth)
+            post("/api/gravador/live/chunk/{deviceToken}") {
+                val deviceToken = call.parameters["deviceToken"]?.trim()
+                    ?: return@post call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "deviceToken obrigatório"))
+                if (!assertUploadAllowed(call, deviceToken)) return@post
+                val bytes = call.receive<ByteArray>()
+                liveChunkQueues[deviceToken]?.offer(bytes)
+                liveListenExpiry[deviceToken]?.let { exp ->
+                    if (exp > 0L && exp - System.currentTimeMillis() < 60_000L) {
+                        liveListenExpiry[deviceToken] = System.currentTimeMillis() + 120_000L
+                    }
+                }
+                call.respond(mapOf("ok" to true))
+            }
+
+            // Panel subscribes via SSE to receive PCM chunks as base64
+            // EventSource cannot send custom headers, so accept token via query param as fallback
+            get("/api/gravador/live/stream/{deviceToken}") {
+                val userId = getSessionUserId(call) ?: run {
+                    val qt = call.request.queryParameters["token"]?.trim()
+                    if (!qt.isNullOrBlank()) {
+                        transaction {
+                            SessionsTable.select { SessionsTable.token eq qt }
+                                .firstOrNull()
+                                ?.let { if (it[SessionsTable.expiresAt] > System.currentTimeMillis()) it[SessionsTable.userId] else null }
+                        }
+                    } else null
+                } ?: return@get call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+                val deviceToken = call.parameters["deviceToken"]?.trim()
+                    ?: return@get call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "deviceToken obrigatório"))
+                val owns = transaction {
+                    GravadorDevicesTable.select {
+                        (GravadorDevicesTable.deviceToken eq deviceToken) and (GravadorDevicesTable.ownerId eq userId)
+                    }.count() > 0
+                }
+                if (!owns) return@get call.respond(io.ktor.http.HttpStatusCode.Forbidden, mapOf("error" to "Acesso negado"))
+                val queue = liveChunkQueues.getOrPut(deviceToken) { LinkedBlockingQueue(200) }
+                call.response.header("Cache-Control", "no-cache")
+                call.response.header("X-Accel-Buffering", "no")
+                call.respondTextWriter(contentType = io.ktor.http.ContentType.Text.EventStream) {
+                    write("retry: 1000\n\n")
+                    flush()
+                    while (true) {
+                        val expiry = liveListenExpiry[deviceToken] ?: break
+                        if (System.currentTimeMillis() > expiry + 10_000L) break
+                        val chunk = queue.poll(3, java.util.concurrent.TimeUnit.SECONDS)
+                        if (chunk != null) {
+                            val b64 = Base64.getEncoder().encodeToString(chunk)
+                            write("data: $b64\n\n")
+                            flush()
+                        } else {
+                            write(": heartbeat\n\n")
+                            flush()
+                        }
+                    }
+                    write("event: closed\ndata: done\n\n")
+                    flush()
                 }
             }
 

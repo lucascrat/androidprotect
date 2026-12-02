@@ -60,8 +60,14 @@ class RecorderViewModel(app: Application) : AndroidViewModel(app) {
                 _amplitude.value = amp
                 _waveform.value = (_waveform.value.drop(1) + amp)
             }
+            val deviceToken = prefs.deviceToken
+            val linkToken = prefs.linkToken
+            if (!deviceToken.isNullOrBlank() && !linkToken.isNullOrBlank()) {
+                service?.startCommandPolling(deviceToken, linkToken)
+            }
         }
         override fun onServiceDisconnected(name: ComponentName?) {
+            service?.stopCommandPolling()
             service = null
         }
     }
