@@ -111,6 +111,21 @@ object ApiService {
             }.getOrElse { ApiResult.Error(it.message ?: "Erro de conexão") }
         }
 
+    suspend fun verifyDevice(sessionToken: String, deviceToken: String): ApiResult<Boolean> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/gravador/verify-device?deviceToken=${deviceToken}")
+                    .addHeader("Authorization", "Bearer $sessionToken")
+                    .get()
+                    .build()
+                val resp = client.newCall(req).execute()
+                resp.body?.string() // consume body
+                if (resp.isSuccessful) ApiResult.Success(true)
+                else ApiResult.Error("not_found")
+            }.getOrElse { ApiResult.Error(it.message ?: "Erro") }
+        }
+
     suspend fun uploadAudio(deviceId: String, linkToken: String, file: File): ApiResult<String> =
         withContext(Dispatchers.IO) {
             runCatching {
