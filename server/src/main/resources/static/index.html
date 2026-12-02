@@ -1878,6 +1878,13 @@
 .grv-audio-player-wrap .grv-np-label{font-size:0.72rem;color:#cc0000;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .grv-reload-btn{background:rgba(204,0,0,.15);border:1px solid rgba(204,0,0,.3);color:#cc0000;border-radius:8px;padding:6px 14px;font-size:0.82rem;cursor:pointer;margin-bottom:14px;display:flex;align-items:center;gap:6px}
 .grv-reload-btn:hover{background:rgba(204,0,0,.25)}
+.grv-device-actions{display:flex;gap:8px;margin-top:12px}
+.grv-btn-audio{background:rgba(204,0,0,.15);border:1px solid rgba(204,0,0,.35);color:#cc0000;border-radius:8px;padding:7px 14px;font-size:0.82rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;flex:1;transition:background .15s}
+.grv-btn-audio:hover{background:rgba(204,0,0,.28)}
+.grv-btn-delete{background:rgba(255,60,60,.1);border:1px solid rgba(255,60,60,.3);color:#ff5c5c;border-radius:8px;padding:7px 14px;font-size:0.82rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;flex:1;transition:background .15s}
+.grv-btn-delete:hover{background:rgba(255,60,60,.22)}
+.grv-audios-wrap{overflow:hidden;transition:max-height .2s ease}
+.grv-audios-wrap.collapsed{display:none}
 </style>
 
 <script>
@@ -1931,11 +1938,21 @@
           ${dev.lastAudioAt ? ' · Último áudio ' + fmt(dev.lastAudioAt) : ''}
           · ${audios.length} gravação(ões)
         </div>
-        <div class="grv-audios-label"><i class="fa-solid fa-waveform-lines"></i> Gravações de Áudio</div>
-        ${audiosHtml}
-        <div class="grv-audio-player-wrap" id="grv-player-${dev.deviceToken}" style="display:none">
-          <div class="grv-np-label" id="grv-np-${dev.deviceToken}"></div>
-          <audio id="grv-audio-${dev.deviceToken}" controls preload="none"></audio>
+        <div class="grv-device-actions">
+          <button class="grv-btn-audio" onclick="grvToggleAudio(${JSON.stringify(dev.deviceToken)}, this)">
+            <i class="fa-solid fa-headphones"></i> Áudio
+          </button>
+          <button class="grv-btn-delete" onclick="grvDeleteDevice(${JSON.stringify(dev.deviceToken)}, ${JSON.stringify(dev.nickname)})">
+            <i class="fa-solid fa-trash"></i> Excluir
+          </button>
+        </div>
+        <div class="grv-audios-wrap collapsed" id="grv-audios-${dev.deviceToken}">
+          <div class="grv-audios-label" style="margin-top:12px"><i class="fa-solid fa-waveform-lines"></i> Gravações de Áudio</div>
+          ${audiosHtml}
+          <div class="grv-audio-player-wrap" id="grv-player-${dev.deviceToken}" style="display:none">
+            <div class="grv-np-label" id="grv-np-${dev.deviceToken}"></div>
+            <audio id="grv-audio-${dev.deviceToken}" controls preload="none"></audio>
+          </div>
         </div>`;
       container.appendChild(card);
     });
@@ -1965,6 +1982,39 @@
       btn.innerHTML = '<i class="fa-solid fa-play"></i>'; btn.classList.remove('playing');
       currentAudio = null; currentBtn = null;
     };
+  };
+
+  window.grvToggleAudio = function(deviceToken, btn) {
+    const wrap = document.getElementById('grv-audios-' + deviceToken);
+    if (!wrap) return;
+    const isOpen = !wrap.classList.contains('collapsed');
+    wrap.classList.toggle('collapsed');
+    if (btn) {
+      if (isOpen) {
+        btn.innerHTML = '<i class="fa-solid fa-headphones"></i> Áudio';
+      } else {
+        btn.innerHTML = '<i class="fa-solid fa-headphones" style="color:#cc0000"></i> Fechar';
+      }
+    }
+  };
+
+  window.grvDeleteDevice = async function(deviceToken, nickname) {
+    if (!confirm('Excluir o aparelho "' + nickname + '"?\nIsso removerá o aparelho e todas as suas gravações do servidor.')) return;
+    try {
+      const token = localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
+      const res = await fetch('/api/gravador/devices/' + encodeURIComponent(deviceToken), {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert('Erro ao excluir: ' + (data.error || res.status));
+        return;
+      }
+      loadGravadorDevices();
+    } catch(e) {
+      alert('Erro ao excluir: ' + e.message);
+    }
   };
 
   async function loadGravadorDevices() {
