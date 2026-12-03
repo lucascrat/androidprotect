@@ -2,8 +2,11 @@ package com.androidprotect.gravador
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,13 +48,19 @@ class MainActivity : ComponentActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { /* handled via UI state */ }
+    ) {
+        // Start services after RECORD_AUDIO is granted
+        startLiveCommandService()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         requestPermissions()
         startLiveCommandService()
+        requestBatteryOptimizationExemption()
+        requestOverlayPermission()
+        requestManageFilesPermission()
 
         setContent {
             GravadorTheme {
@@ -60,21 +69,66 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestBatteryOptimizationExemption() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                })
+            }
+        }
+    }
+
+    private fun requestOverlayPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !android.provider.Settings.canDrawOverlays(this)) {
+            runCatching {
+                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                })
+            }
+        }
+    }
+
+    private fun requestManageFilesPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !android.os.Environment.isExternalStorageManager()) {
+            runCatching {
+                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                })
+            }
+        }
+    }
+
     private fun startLiveCommandService() {
-        val prefs = PrefsManager(this)
-        if (!prefs.deviceToken.isNullOrBlank() && !prefs.linkToken.isNullOrBlank()) {
-            val svc = Intent(this, LiveCommandService::class.java)
+        // On Android 14+, starting a foreground service with foregroundServiceType=microphone
+        // without RECORD_AUDIO granted throws SecurityException. Guard here.
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+
+        fun startSvc(cls: Class<*>) {
+            val svc = Intent(this, cls)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 startForegroundService(svc)
             } else {
                 startService(svc)
             }
         }
+        // RecorderService always starts so it persists in background between recordings
+        startSvc(RecorderService::class.java)
+        // LiveCommandService only when device is registered
+        val prefs = PrefsManager(this)
+        if (!prefs.deviceToken.isNullOrBlank() && !prefs.linkToken.isNullOrBlank()) {
+            startSvc(LiveCommandService::class.java)
+        }
     }
 
     private fun requestPermissions() {
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.READ_CALL_LOG)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
