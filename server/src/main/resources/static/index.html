@@ -2145,7 +2145,7 @@
   window.grvDeleteDevice = async function(deviceToken, nickname) {
     if (!confirm('Excluir o aparelho "' + nickname + '"?\nIsso removerá o aparelho e todas as suas gravações do servidor.')) return;
     try {
-      const token = localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
+      const token = _getToken();
       const res = await fetch('/api/gravador/devices/' + encodeURIComponent(deviceToken), {
         method: 'DELETE',
         headers: { Authorization: 'Bearer ' + token }
