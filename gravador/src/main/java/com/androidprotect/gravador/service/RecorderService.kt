@@ -150,7 +150,7 @@ class RecorderService : Service() {
         if (isLiveStreaming) return
         isLiveStreaming = true
         liveStreamJob = serviceScope.launch {
-            val sampleRate = 16_000
+            val sampleRate = 44_100
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -161,14 +161,14 @@ class RecorderService : Service() {
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 4
+                maxOf(minBuf * 4, sampleRate) // buffer >= 1s worth of audio
             )
             if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
                 isLiveStreaming = false
                 return@launch
             }
             audioRecord.startRecording()
-            val chunkSamples = sampleRate * 2 // 2-second chunks
+            val chunkSamples = sampleRate / 2 // 0.5-second chunks for lower latency
             val buffer = ShortArray(chunkSamples)
             try {
                 while (isActive && isLiveStreaming) {
