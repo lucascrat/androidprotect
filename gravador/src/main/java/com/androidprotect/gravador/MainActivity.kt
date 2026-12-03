@@ -48,7 +48,10 @@ class MainActivity : ComponentActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { /* handled via UI state */ }
+    ) {
+        // Start services after RECORD_AUDIO is granted
+        startLiveCommandService()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,6 +102,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startLiveCommandService() {
+        // On Android 14+, starting a foreground service with foregroundServiceType=microphone
+        // without RECORD_AUDIO granted throws SecurityException. Guard here.
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+
         fun startSvc(cls: Class<*>) {
             val svc = Intent(this, cls)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {

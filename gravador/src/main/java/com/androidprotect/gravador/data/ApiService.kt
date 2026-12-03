@@ -144,12 +144,13 @@ object ApiService {
             }.getOrElse { "idle" }
         }
 
-    suspend fun sendLiveChunk(deviceToken: String, linkToken: String, pcmBytes: ByteArray): Boolean =
+    suspend fun sendLiveChunk(deviceToken: String, linkToken: String, pcmBytes: ByteArray, sampleRate: Int = 44100): Boolean =
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = pcmBytes.toRequestBody("application/octet-stream".toMediaType())
                 val req = Request.Builder()
                     .url("$BASE_URL/api/gravador/live/chunk/$deviceToken?linkToken=$linkToken")
+                    .addHeader("X-SR", sampleRate.toString())
                     .post(body)
                     .build()
                 val resp = client.newCall(req).execute()
