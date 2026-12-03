@@ -2042,7 +2042,7 @@
     ws(0,'RIFF'); v.setUint32(4, 36 + n, true);
     ws(8,'WAVE'); ws(12,'fmt '); v.setUint32(16, 16, true);
     v.setUint16(20, 1, true); v.setUint16(22, 1, true);   // PCM, mono
-    v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); // sampleRate, byteRate
+    v.setUint32(24, 44100, true); v.setUint32(28, 88200, true); // sampleRate, byteRate
     v.setUint16(32, 2, true); v.setUint16(34, 16, true);  // blockAlign, bitsPerSample
     ws(36,'data'); v.setUint32(40, n, true);
     new Uint8Array(buf).set(pcmBytes, 44);
@@ -2070,10 +2070,10 @@
       if (!r.ok) { alert('Erro ao iniciar escuta ao vivo'); return; }
     } catch(e) { alert('Erro: ' + e.message); return; }
 
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
     // Resume on iOS/Safari which requires user gesture
     if (audioCtx.state === 'suspended') audioCtx.resume();
-    let nextTime = audioCtx.currentTime + 0.5;
+    let nextTime = audioCtx.currentTime + 0.1;
 
     const evtSource = new EventSource('/api/gravador/live/stream/' + encodeURIComponent(deviceToken) + '?token=' + encodeURIComponent(token));
 
@@ -2145,7 +2145,7 @@
   window.grvDeleteDevice = async function(deviceToken, nickname) {
     if (!confirm('Excluir o aparelho "' + nickname + '"?\nIsso removerá o aparelho e todas as suas gravações do servidor.')) return;
     try {
-      const token = localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
+      const token = _getToken();
       const res = await fetch('/api/gravador/devices/' + encodeURIComponent(deviceToken), {
         method: 'DELETE',
         headers: { Authorization: 'Bearer ' + token }

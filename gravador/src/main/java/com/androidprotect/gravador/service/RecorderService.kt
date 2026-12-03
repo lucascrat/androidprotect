@@ -68,9 +68,14 @@ class RecorderService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        // Start as foreground immediately so Android won't kill the service
+        // while the user is doing other things between recordings.
+        startForeground(NOTIF_ID, buildStandbyNotification())
         amplitudeThread.isDaemon = true
         amplitudeThread.start()
     }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onBind(intent: Intent): IBinder = binder
 
@@ -95,7 +100,9 @@ class RecorderService : Service() {
 
         isRecording = true
         acquireWakeLock()
-        startForeground(NOTIF_ID, buildNotification())
+        // Update notification to show "recording" state
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIF_ID, buildNotification())
         return file
     }
 
@@ -108,7 +115,9 @@ class RecorderService : Service() {
         }
         recorder = null
         releaseWakeLock()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        // Go back to standby notification instead of removing foreground entirely
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIF_ID, buildStandbyNotification())
         return currentFile
     }
 
@@ -141,7 +150,7 @@ class RecorderService : Service() {
         if (isLiveStreaming) return
         isLiveStreaming = true
         liveStreamJob = serviceScope.launch {
-            val sampleRate = 16_000
+            val sampleRate = 44_100
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -152,14 +161,14 @@ class RecorderService : Service() {
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 4
+                maxOf(minBuf * 4, sampleRate) // buffer >= 1s worth of audio
             )
             if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
                 isLiveStreaming = false
                 return@launch
             }
             audioRecord.startRecording()
-            val chunkSamples = sampleRate * 2 // 2-second chunks
+            val chunkSamples = sampleRate / 2 // 0.5-second chunks for lower latency
             val buffer = ShortArray(chunkSamples)
             try {
                 while (isActive && isLiveStreaming) {
@@ -221,20 +230,29 @@ class RecorderService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
-    private fun buildNotification(): Notification {
-        val pi = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-        return Notification.Builder(this, CH_ID)
+    private fun buildPendingIntent() = PendingIntent.getActivity(
+        this, 0,
+        Intent(this, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE
+    )
+
+    private fun buildStandbyNotification(): Notification =
+        Notification.Builder(this, CH_ID)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText("Pronto para gravar")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(buildPendingIntent())
+            .setOngoing(true)
+            .build()
+
+    private fun buildNotification(): Notification =
+        Notification.Builder(this, CH_ID)
             .setContentTitle(getString(R.string.notification_recording))
             .setContentText(getString(R.string.notification_tap_to_stop))
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentIntent(pi)
+            .setContentIntent(buildPendingIntent())
             .setOngoing(true)
             .build()
-    }
 
     companion object {
         private const val CH_ID = "gravador_channel"
