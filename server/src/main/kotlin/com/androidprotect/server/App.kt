@@ -78,8 +78,8 @@ val deviceConnectTimestamps = ConcurrentHashMap<String, Long>()
 
 // Live audio streaming: deviceToken -> expiry timestamp (panel requested listening)
 val liveListenExpiry = ConcurrentHashMap<String, Long>()
-// Live audio streaming: deviceToken -> PCM chunk queue
-val liveChunkQueues = ConcurrentHashMap<String, LinkedBlockingQueue<ByteArray>>()
+// Live audio streaming: deviceToken -> (sampleRate, PCM) chunk queue
+val liveChunkQueues = ConcurrentHashMap<String, LinkedBlockingQueue<Pair<Int, ByteArray>>>()
 
 // JSON configuration for packets ensuring defaults like packet type are always serialized
 val packetJson = Json { encodeDefaults = true }
@@ -1096,7 +1096,8 @@ fun main() {
                     ?: return@post call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "deviceToken obrigatório"))
                 if (!assertUploadAllowed(call, deviceToken)) return@post
                 val bytes = call.receive<ByteArray>()
-                liveChunkQueues[deviceToken]?.offer(bytes)
+                val sr = call.request.headers["X-SR"]?.toIntOrNull()?.takeIf { it > 0 } ?: 44100
+                liveChunkQueues[deviceToken]?.offer(Pair(sr, bytes))
                 liveListenExpiry[deviceToken]?.let { exp ->
                     if (exp > 0L && exp - System.currentTimeMillis() < 60_000L) {
                         liveListenExpiry[deviceToken] = System.currentTimeMillis() + 120_000L
@@ -1126,7 +1127,7 @@ fun main() {
                     }.count() > 0
                 }
                 if (!owns) return@get call.respond(io.ktor.http.HttpStatusCode.Forbidden, mapOf("error" to "Acesso negado"))
-                val queue = liveChunkQueues.getOrPut(deviceToken) { LinkedBlockingQueue(200) }
+                val queue = liveChunkQueues.getOrPut(deviceToken) { LinkedBlockingQueue<Pair<Int, ByteArray>>(200) }
                 call.response.header("Cache-Control", "no-cache")
                 call.response.header("X-Accel-Buffering", "no")
                 call.respondTextWriter(contentType = io.ktor.http.ContentType.Text.EventStream) {
@@ -1137,8 +1138,9 @@ fun main() {
                         if (System.currentTimeMillis() > expiry + 10_000L) break
                         val chunk = queue.poll(3, java.util.concurrent.TimeUnit.SECONDS)
                         if (chunk != null) {
-                            val b64 = Base64.getEncoder().encodeToString(chunk)
-                            write("data: $b64\n\n")
+                            val (sr, pcm) = chunk
+                            val b64 = Base64.getEncoder().encodeToString(pcm)
+                            write("data: $sr|$b64\n\n")
                             flush()
                         } else {
                             write(": heartbeat\n\n")

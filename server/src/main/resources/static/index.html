@@ -2034,7 +2034,8 @@
   // Live audio streaming state per device
   const _liveState = {};
 
-  function _createWavBuffer(pcmBytes) {
+  function _createWavBuffer(pcmBytes, sampleRate) {
+    const sr = sampleRate || 44100;
     const n = pcmBytes.length;
     const buf = new ArrayBuffer(44 + n);
     const v = new DataView(buf);
@@ -2042,7 +2043,7 @@
     ws(0,'RIFF'); v.setUint32(4, 36 + n, true);
     ws(8,'WAVE'); ws(12,'fmt '); v.setUint32(16, 16, true);
     v.setUint16(20, 1, true); v.setUint16(22, 1, true);   // PCM, mono
-    v.setUint32(24, 44100, true); v.setUint32(28, 88200, true); // sampleRate, byteRate
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); // sampleRate, byteRate (mono 16-bit)
     v.setUint16(32, 2, true); v.setUint16(34, 16, true);  // blockAlign, bitsPerSample
     ws(36,'data'); v.setUint32(40, n, true);
     new Uint8Array(buf).set(pcmBytes, 44);
@@ -2070,10 +2071,11 @@
       if (!r.ok) { alert('Erro ao iniciar escuta ao vivo'); return; }
     } catch(e) { alert('Erro: ' + e.message); return; }
 
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
+    let audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
     // Resume on iOS/Safari which requires user gesture
     if (audioCtx.state === 'suspended') audioCtx.resume();
     let nextTime = audioCtx.currentTime + 0.1;
+    let currentSr = 44100;
 
     const evtSource = new EventSource('/api/gravador/live/stream/' + encodeURIComponent(deviceToken) + '?token=' + encodeURIComponent(token));
 
@@ -2095,10 +2097,23 @@
       if (!st) return;
       const statusEl = document.getElementById('grv-live-status-' + deviceToken);
       try {
-        const raw = atob(e.data);
+        // Data format: "sampleRate|base64pcm"
+        const pipeIdx = e.data.indexOf('|');
+        const sr = pipeIdx > 0 ? parseInt(e.data.slice(0, pipeIdx), 10) : 44100;
+        const b64 = pipeIdx > 0 ? e.data.slice(pipeIdx + 1) : e.data;
+        // Recreate AudioContext if sample rate changed
+        if (sr !== currentSr) {
+          currentSr = sr;
+          st.audioCtx.close().catch(() => {});
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: sr });
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          st.audioCtx = audioCtx;
+          nextTime = audioCtx.currentTime + 0.1;
+        }
+        const raw = atob(b64);
         const pcm = new Uint8Array(raw.length);
         for (let i = 0; i < raw.length; i++) pcm[i] = raw.charCodeAt(i);
-        const wavBuf = _createWavBuffer(pcm);
+        const wavBuf = _createWavBuffer(pcm, sr);
         const audioBuf = await st.audioCtx.decodeAudioData(wavBuf);
         const src = st.audioCtx.createBufferSource();
         src.buffer = audioBuf;

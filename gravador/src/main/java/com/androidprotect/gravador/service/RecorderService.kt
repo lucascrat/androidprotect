@@ -146,11 +146,19 @@ class RecorderService : Service() {
         stopLiveStream()
     }
 
+    private fun detectSupportedSampleRate(): Int {
+        for (rate in intArrayOf(44_100, 16_000, 8_000)) {
+            val r = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (r > 0) return rate
+        }
+        return 16_000
+    }
+
     private fun startLiveStream(deviceToken: String, linkToken: String) {
         if (isLiveStreaming) return
         isLiveStreaming = true
         liveStreamJob = serviceScope.launch {
-            val sampleRate = 44_100
+            val sampleRate = detectSupportedSampleRate()
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -183,7 +191,7 @@ class RecorderService : Service() {
                             bytes[i * 2]     = (buffer[i].toInt() and 0xFF).toByte()
                             bytes[i * 2 + 1] = (buffer[i].toInt() shr 8 and 0xFF).toByte()
                         }
-                        ApiService.sendLiveChunk(deviceToken, linkToken, bytes)
+                        ApiService.sendLiveChunk(deviceToken, linkToken, bytes, sampleRate)
                     }
                 }
             } finally {
