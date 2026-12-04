@@ -2034,21 +2034,6 @@
   // Live audio streaming state per device
   const _liveState = {};
 
-  function _createWavBuffer(pcmBytes, sampleRate) {
-    const sr = sampleRate || 44100;
-    const n = pcmBytes.length;
-    const buf = new ArrayBuffer(44 + n);
-    const v = new DataView(buf);
-    function ws(off, s) { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
-    ws(0,'RIFF'); v.setUint32(4, 36 + n, true);
-    ws(8,'WAVE'); ws(12,'fmt '); v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true); v.setUint16(22, 1, true);   // PCM, mono
-    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); // sampleRate, byteRate (mono 16-bit)
-    v.setUint16(32, 2, true); v.setUint16(34, 16, true);  // blockAlign, bitsPerSample
-    ws(36,'data'); v.setUint32(40, n, true);
-    new Uint8Array(buf).set(pcmBytes, 44);
-    return buf;
-  }
 
   function _getToken() {
     return localStorage.getItem('ap_token') || localStorage.getItem('sessionToken') || sessionStorage.getItem('sessionToken') || '';
@@ -2071,11 +2056,9 @@
       if (!r.ok) { alert('Erro ao iniciar escuta ao vivo'); return; }
     } catch(e) { alert('Erro: ' + e.message); return; }
 
-    let audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
-    // Resume on iOS/Safari which requires user gesture
+    let audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
     let nextTime = audioCtx.currentTime + 0.1;
-    let currentSr = 44100;
 
     const evtSource = new EventSource('/api/gravador/live/stream/' + encodeURIComponent(deviceToken) + '?token=' + encodeURIComponent(token));
 
@@ -2091,41 +2074,41 @@
     const liveWrap = document.getElementById('grv-live-' + deviceToken);
     if (liveWrap) liveWrap.classList.add('open');
 
-    evtSource.onmessage = async (e) => {
+    evtSource.onmessage = (e) => {
       if (!e.data || e.data === '' || e.data.startsWith(':')) return;
       const st = _liveState[deviceToken];
       if (!st) return;
       const statusEl = document.getElementById('grv-live-status-' + deviceToken);
       try {
-        // Data format: "sampleRate|base64pcm"
+        // Data format: "sampleRate|base64pcm" — same camera approach: Int16 PCM → Float32 → createBuffer
         const pipeIdx = e.data.indexOf('|');
-        const sr = pipeIdx > 0 ? parseInt(e.data.slice(0, pipeIdx), 10) : 44100;
+        const sr = pipeIdx > 0 ? parseInt(e.data.slice(0, pipeIdx), 10) : 16000;
         const b64 = pipeIdx > 0 ? e.data.slice(pipeIdx + 1) : e.data;
-        // Recreate AudioContext if sample rate changed
-        if (sr !== currentSr) {
-          currentSr = sr;
-          st.audioCtx.close().catch(() => {});
-          audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: sr });
-          if (audioCtx.state === 'suspended') audioCtx.resume();
-          st.audioCtx = audioCtx;
-          nextTime = audioCtx.currentTime + 0.1;
-        }
-        const raw = atob(b64);
-        const pcm = new Uint8Array(raw.length);
-        for (let i = 0; i < raw.length; i++) pcm[i] = raw.charCodeAt(i);
-        const wavBuf = _createWavBuffer(pcm, sr);
-        const audioBuf = await st.audioCtx.decodeAudioData(wavBuf);
+
+        if (st.audioCtx.state === 'suspended') st.audioCtx.resume();
+
+        // Decode base64 → Uint8Array → Int16Array (LE) → Float32Array
+        const rawBytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+        const int16 = new Int16Array(rawBytes.buffer);
+        const float32 = new Float32Array(int16.length);
+        for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768.0;
+
+        const audioBuf = st.audioCtx.createBuffer(1, float32.length, sr);
+        audioBuf.copyToChannel(float32, 0);
+
         const src = st.audioCtx.createBufferSource();
         src.buffer = audioBuf;
         src.connect(st.audioCtx.destination);
+
         const now = st.audioCtx.currentTime;
         if (nextTime < now + 0.05) nextTime = now + 0.1;
         src.start(nextTime);
         nextTime += audioBuf.duration;
+
         if (statusEl) statusEl.textContent = 'Ouvindo ao vivo...';
       } catch(err) {
-        console.error('live audio decode error', err);
-        if (statusEl) statusEl.textContent = 'Erro ao decodificar áudio';
+        console.error('live audio error', err);
+        if (statusEl) statusEl.textContent = 'Erro ao reproduzir áudio';
       }
     };
 
