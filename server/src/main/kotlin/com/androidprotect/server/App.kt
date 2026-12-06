@@ -1133,22 +1133,28 @@ fun main() {
                 call.respondTextWriter(contentType = io.ktor.http.ContentType.Text.EventStream) {
                     write("retry: 1000\n\n")
                     flush()
-                    while (true) {
-                        val expiry = liveListenExpiry[deviceToken] ?: break
-                        if (System.currentTimeMillis() > expiry + 10_000L) break
-                        val chunk = queue.poll(3, java.util.concurrent.TimeUnit.SECONDS)
-                        if (chunk != null) {
-                            val (sr, pcm) = chunk
-                            val b64 = Base64.getEncoder().encodeToString(pcm)
-                            write("data: $sr|$b64\n\n")
-                            flush()
-                        } else {
-                            write(": heartbeat\n\n")
-                            flush()
+                    try {
+                        while (true) {
+                            val expiry = liveListenExpiry[deviceToken] ?: break
+                            if (System.currentTimeMillis() > expiry + 2_000L) break
+                            val chunk = queue.poll(3, java.util.concurrent.TimeUnit.SECONDS)
+                            if (chunk != null) {
+                                val (sr, pcm) = chunk
+                                val b64 = Base64.getEncoder().encodeToString(pcm)
+                                write("data: $sr|$b64\n\n")
+                                flush()
+                            } else {
+                                write(": heartbeat\n\n")
+                                flush()
+                            }
                         }
+                        write("event: closed\ndata: done\n\n")
+                        flush()
+                    } finally {
+                        // Clean up state when browser disconnects abruptly (no DELETE request)
+                        liveListenExpiry.remove(deviceToken)
+                        liveChunkQueues.remove(deviceToken)
                     }
-                    write("event: closed\ndata: done\n\n")
-                    flush()
                 }
             }
 

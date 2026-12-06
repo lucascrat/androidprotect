@@ -50,6 +50,22 @@ fun SettingsScreen(
     var nicknameError by remember { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
 
+    fun saveNickname() {
+        focusManager.clearFocus()
+        if (nicknameInput.isBlank()) { nicknameError = "Informe um apelido"; return }
+        nicknameSaving = true
+        scope.launch {
+            val r = ApiService.registerDevice(prefs.sessionToken ?: "", nicknameInput.trim(), prefs.deviceToken)
+            if (r is ApiResult.Success) {
+                prefs.deviceToken = r.data.first
+                prefs.deviceNickname = r.data.second
+                deviceNickname = r.data.second
+                editingNickname = false
+            } else nicknameError = (r as? ApiResult.Error)?.message ?: "Erro"
+            nicknameSaving = false
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -122,21 +138,7 @@ fun SettingsScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = {
-                                    focusManager.clearFocus()
-                                    if (nicknameInput.isBlank()) { nicknameError = "Informe um apelido"; return@KeyboardActions }
-                                    nicknameSaving = true
-                                    scope.launch {
-                                        val r = ApiService.registerDevice(prefs.sessionToken ?: "", nicknameInput.trim(), prefs.deviceToken)
-                                        if (r is ApiResult.Success) {
-                                            prefs.deviceToken = r.data.first
-                                            prefs.deviceNickname = r.data.second
-                                            deviceNickname = r.data.second
-                                            editingNickname = false
-                                        } else nicknameError = (r as? ApiResult.Error)?.message ?: "Erro"
-                                        nicknameSaving = false
-                                    }
-                                }),
+                                keyboardActions = KeyboardActions(onDone = { saveNickname() }),
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Red, focusedLabelColor = Red, cursorColor = Red),
                                 isError = nicknameError.isNotBlank()
                             )
@@ -146,21 +148,7 @@ fun SettingsScreen(
                                 TextButton(onClick = { editingNickname = false }) { Text("Cancelar", color = Gray) }
                                 Spacer(Modifier.width(8.dp))
                                 Button(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        if (nicknameInput.isBlank()) { nicknameError = "Informe um apelido"; return@Button }
-                                        nicknameSaving = true
-                                        scope.launch {
-                                            val r = ApiService.registerDevice(prefs.sessionToken ?: "", nicknameInput.trim(), prefs.deviceToken)
-                                            if (r is ApiResult.Success) {
-                                                prefs.deviceToken = r.data.first
-                                                prefs.deviceNickname = r.data.second
-                                                deviceNickname = r.data.second
-                                                editingNickname = false
-                                            } else nicknameError = (r as? ApiResult.Error)?.message ?: "Erro"
-                                            nicknameSaving = false
-                                        }
-                                    },
+                                    onClick = { saveNickname() },
                                     enabled = !nicknameSaving,
                                     colors = ButtonDefaults.buttonColors(containerColor = Red),
                                     shape = RoundedCornerShape(8.dp)
