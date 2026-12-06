@@ -1151,8 +1151,8 @@ fun main() {
                         write("event: closed\ndata: done\n\n")
                         flush()
                     } finally {
-                        // Clean up state when browser disconnects abruptly (no DELETE request)
-                        liveListenExpiry.remove(deviceToken)
+                        // Only clean up the queue — liveListenExpiry is owned by the start/stop
+                        // endpoints so SSE auto-reconnect can resume without user clicking again.
                         liveChunkQueues.remove(deviceToken)
                     }
                 }
