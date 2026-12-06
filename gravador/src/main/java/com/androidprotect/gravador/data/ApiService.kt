@@ -47,7 +47,7 @@ object ApiService {
                     .post(body)
                     .build()
                 val resp = client.newCall(req).execute()
-                val json = JSONObject(resp.body!!.string())
+                val json = JSONObject(resp.body?.string() ?: "{}")
                 if (!resp.isSuccessful) {
                     return@runCatching ApiResult.Error(json.optString("error", "Erro ao entrar"))
                 }
@@ -74,7 +74,7 @@ object ApiService {
                     .post(body)
                     .build()
                 val resp = client.newCall(req).execute()
-                val json = JSONObject(resp.body!!.string())
+                val json = JSONObject(resp.body?.string() ?: "{}")
                 if (!resp.isSuccessful) {
                     return@runCatching ApiResult.Error(json.optString("error", "Erro ao cadastrar"))
                 }
@@ -101,10 +101,10 @@ object ApiService {
                     .post(bodyJson)
                     .build()
                 val resp = client.newCall(req).execute()
-                val raw = resp.body!!.string()
+                val raw = resp.body?.string() ?: ""
                 val json = runCatching { JSONObject(raw) }.getOrNull()
                 if (!resp.isSuccessful) {
-                    return@runCatching ApiResult.Error(json?.optString("error", null) ?: "Erro ao registrar aparelho (${resp.code})")
+                    return@runCatching ApiResult.Error(json?.optString("error", "") ?.takeIf { it.isNotBlank() } ?: "Erro ao registrar aparelho (${resp.code})")
                 }
                 if (json == null) return@runCatching ApiResult.Error("Resposta inválida do servidor")
                 ApiResult.Success(Pair(json.getString("deviceToken"), json.getString("nickname")))
@@ -139,12 +139,12 @@ object ApiService {
                     .get()
                     .build()
                 val resp = client.newCall(req).execute()
-                val json = org.json.JSONObject(resp.body!!.string())
+                val json = org.json.JSONObject(resp.body?.string() ?: "{}")
                 if (json.optBoolean("stream")) "stream" else "idle"
             }.getOrElse { "idle" }
         }
 
-    suspend fun sendLiveChunk(deviceToken: String, linkToken: String, pcmBytes: ByteArray, sampleRate: Int = 44100): Boolean =
+    suspend fun sendLiveChunk(deviceToken: String, linkToken: String, pcmBytes: ByteArray, sampleRate: Int = 16000): Boolean =
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = pcmBytes.toRequestBody("application/octet-stream".toMediaType())
@@ -173,7 +173,7 @@ object ApiService {
                     .post(multipart)
                     .build()
                 val resp = client.newCall(req).execute()
-                val json = JSONObject(resp.body!!.string())
+                val json = JSONObject(resp.body?.string() ?: "{}")
                 if (!resp.isSuccessful || json.optBoolean("success") == false) {
                     return@runCatching ApiResult.Error(json.optString("error", "Falha no envio"))
                 }

@@ -2059,7 +2059,6 @@
     // Must match device sample rate — avoids browser resampling artifacts (same as camera approach)
     let audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
     if (audioCtx.state === 'suspended') audioCtx.resume();
-    let nextTime = audioCtx.currentTime + 0.1;
 
     const evtSource = new EventSource('/api/gravador/live/stream/' + encodeURIComponent(deviceToken) + '?token=' + encodeURIComponent(token));
 
@@ -2069,7 +2068,8 @@
       }).catch(() => {});
     }, 60_000);
 
-    _liveState[deviceToken] = { evtSource, audioCtx, keepAliveTimer, btn };
+    // nextTime stored in state so it survives SSE reconnects without stale future values
+    _liveState[deviceToken] = { evtSource, audioCtx, keepAliveTimer, btn, nextTime: audioCtx.currentTime + 0.1 };
 
     if (btn) { btn.innerHTML = '<i class="fa-solid fa-stop"></i> Parar'; btn.classList.add('active'); }
     const liveWrap = document.getElementById('grv-live-' + deviceToken);
@@ -2102,9 +2102,11 @@
         src.connect(st.audioCtx.destination);
 
         const now = st.audioCtx.currentTime;
-        const start = Math.max(nextTime, now);
+        // Cap nextTime to 0.5s ahead so a gap after SSE reconnect doesn't delay audio
+        if (st.nextTime > now + 0.5) st.nextTime = now;
+        const start = Math.max(st.nextTime, now);
         src.start(start);
-        nextTime = start + audioBuf.duration;
+        st.nextTime = start + audioBuf.duration;
 
         if (statusEl) statusEl.textContent = 'Ouvindo ao vivo...';
       } catch(err) {
@@ -2115,8 +2117,12 @@
 
     evtSource.addEventListener('closed', () => { grvLiveStop(deviceToken, btn); });
     evtSource.onerror = () => {
+      const st = _liveState[deviceToken];
+      if (!st) return;
+      // Reset nextTime on reconnect so chunks play immediately without a future-scheduled gap
+      st.nextTime = st.audioCtx.currentTime + 0.1;
       const statusEl = document.getElementById('grv-live-status-' + deviceToken);
-      if (statusEl && _liveState[deviceToken]) statusEl.textContent = 'Reconectando...';
+      if (statusEl) statusEl.textContent = 'Reconectando...';
     };
   };
 

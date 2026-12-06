@@ -57,7 +57,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         requestPermissions()
-        startLiveCommandService()
         requestBatteryOptimizationExemption()
         requestOverlayPermission()
         requestManageFilesPermission()
