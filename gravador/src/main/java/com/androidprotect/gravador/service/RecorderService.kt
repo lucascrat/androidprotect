@@ -168,7 +168,7 @@ class RecorderService : Service() {
                 return@launch
             }
             audioRecord.startRecording()
-            val chunkSamples = sampleRate / 2 // 0.5-second chunks for lower latency
+            val chunkSamples = sampleRate / 5 // 200ms chunks — balance between latency and HTTP overhead
             val buffer = ShortArray(chunkSamples)
             try {
                 while (isActive && isLiveStreaming) {

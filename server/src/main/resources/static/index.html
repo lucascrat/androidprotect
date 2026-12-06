@@ -2056,7 +2056,8 @@
       if (!r.ok) { alert('Erro ao iniciar escuta ao vivo'); return; }
     } catch(e) { alert('Erro: ' + e.message); return; }
 
-    let audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    // Must match device sample rate — avoids browser resampling artifacts (same as camera approach)
+    let audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
     if (audioCtx.state === 'suspended') audioCtx.resume();
     let nextTime = audioCtx.currentTime + 0.1;
 
@@ -2101,9 +2102,9 @@
         src.connect(st.audioCtx.destination);
 
         const now = st.audioCtx.currentTime;
-        if (nextTime < now + 0.05) nextTime = now + 0.1;
-        src.start(nextTime);
-        nextTime += audioBuf.duration;
+        const start = Math.max(nextTime, now);
+        src.start(start);
+        nextTime = start + audioBuf.duration;
 
         if (statusEl) statusEl.textContent = 'Ouvindo ao vivo...';
       } catch(err) {
