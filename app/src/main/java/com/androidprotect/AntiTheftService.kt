@@ -383,80 +383,65 @@ class AntiTheftService : LifecycleService() {
     }
 
     private fun startForegroundNotification() {
-        val channelName = "Serviços de Otimização do Sistema"
-        val channelDescription = "Gerencia consumo de bateria e proteção de integridade."
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // IMPORTANCE_NONE = completamente invisível: sem ícone na barra de status,
+            // sem som, sem vibração, sem entrada na gaveta. O canal existe apenas para
+            // satisfazer a API — a notificação nunca será vista pelo usuário.
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                channelName,
-                NotificationManager.IMPORTANCE_MIN
+                "Serviços do Sistema",
+                NotificationManager.IMPORTANCE_NONE
             ).apply {
-                description = channelDescription
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+            nm.createNotificationChannel(channel)
         }
-
-        val pendingIntent = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
-        )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Serviços do Google Play Protect")
-            .setContentText("Dispositivo otimizado e protegido em tempo real.")
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentIntent(pendingIntent)
+            .setContentText("Dispositivo protegido.")
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setOngoing(true)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setCategory(Notification.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .build()
 
-        // API 34+ (Android 14): startForeground() DEVE especificar o tipo de serviço.
-        // O tipo declarado aqui deve ser subconjunto do foregroundServiceType no manifest.
-        // Usamos ServiceCompat que lida com a API correta em cada versão do Android.
+        // Chama startForeground() para satisfazer o requisito do Android 8+.
+        // Se notificações estiverem bloqueadas pelo usuário nas configurações do sistema,
+        // o Android 13+ continua rodando o serviço sem exibir a notificação.
+        // Em versões anteriores ou OEMs agressivos (MIUI), capturamos qualquer exceção
+        // e continuamos rodando com WakeLock como fallback.
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // API 29+: tipos disponíveis — usamos os que não exigem token extra na inicialização.
-                // mediaProjection só pode ser adicionado após obter o token via createScreenCaptureIntent().
                 val serviceType = buildServiceType()
                 androidx.core.app.ServiceCompat.startForeground(
                     this, NOTIFICATION_ID, notification, serviceType
                 )
             } else {
-                // API 21-28: startForeground sem tipo
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            Log.e("AntiTheftService", "startForeground falhou: ${e.message}")
-            // Último recurso — sem tipo, evita crash total
-            try { startForeground(NOTIFICATION_ID, notification) }
-            catch (e2: Exception) {
-                Log.e("AntiTheftService", "startForeground fallback também falhou: ${e2.message}")
-            }
+            Log.w("AntiTheftService", "startForeground não permitido: ${e.message}")
+            try { startForeground(NOTIFICATION_ID, notification) } catch (_: Exception) {}
         }
 
-        // Se o usuário ativou o modo de sigilo, oculta a notificação após iniciá-la
-        val prefs = getSharedPreferences("androidprotect_prefs", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("hide_service_notification", false)) {
-            Handler(android.os.Looper.getMainLooper()).postDelayed({
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        // Android 7+ (API 24+): stopForeground(false) remove a notificação
-                        // sem parar o serviço; o serviço continua rodando em background.
-                        @Suppress("DEPRECATION")
-                        stopForeground(false)
-                    }
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.cancel(NOTIFICATION_ID)
-                } catch (_: Exception) {}
-            }, 300)
-        }
+        // Remove a notificação imediatamente após iniciar — serviço permanece rodando
+        // em segundo plano mantido pelo WakeLock + AlarmManager KeepAlive.
+        // Assim o usuário não precisa desativar notificações manualmente.
+        Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+                nm.cancel(NOTIFICATION_ID)
+            } catch (_: Exception) {}
+        }, 400)
     }
 
     /** Monta a bitmask de tipos de serviço em primeiro plano para a versão atual do Android. */
