@@ -1239,17 +1239,36 @@ class AntiTheftService : LifecycleService() {
         })
     }
 
+    // Contador de retentativas de espera pelo AccessibilityService
+    private var screenStartRetryCount = 0
+
     // Real-time Screen Streaming core — uses AccessibilityService (Android 11+) or MediaProjection
     private fun startScreenStreaming() {
         if (isScreenStreaming) return
         streamPrefs().edit().putBoolean("screen_active", true).apply()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            ProtectAccessibilityService.instance != null) {
-            startScreenStreamingViaAccessibility()
-            return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val accInstance = ProtectAccessibilityService.instance
+            if (accInstance != null) {
+                // AccessibilityService conectado — captura permanente, sem reautorização
+                screenStartRetryCount = 0
+                startScreenStreamingViaAccessibility()
+                return
+            }
+
+            // AccessibilityService habilitado mas ainda não conectou (processo acabou de reiniciar)
+            // Aguarda até 10s antes de cair no MediaProjection
+            if (ProtectAccessibilityService.isEnabled(this) && screenStartRetryCount < 5) {
+                screenStartRetryCount++
+                Log.i("AntiTheftService", "AccessibilityService habilitado mas ainda não conectou — tentativa $screenStartRetryCount/5, aguardando 2s")
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (!isScreenStreaming) startScreenStreaming()
+                }, 2_000L)
+                return
+            }
         }
 
+        screenStartRetryCount = 0
         startScreenStreamingViaMediaProjection()
     }
 
@@ -2150,9 +2169,9 @@ class AntiTheftService : LifecycleService() {
             startAudioStream()
         }
         if (p.getBoolean("screen_active", false)) {
-            // MediaProjection token é perdido com o processo — só podemos notificar o usuário
-            Log.i("AntiTheftService", "restoreActiveStreams: tela precisava ser transmitida, notificando")
-            notifyReactivateScreenCapture()
+            Log.i("AntiTheftService", "restoreActiveStreams: restaurando transmissão de tela")
+            // startScreenStreaming() já lida com AccessibilityService + fallback automático
+            startScreenStreaming()
         }
     }
 
