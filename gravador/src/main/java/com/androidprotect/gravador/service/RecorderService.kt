@@ -115,9 +115,9 @@ class RecorderService : Service() {
     fun stopRecording(): File? {
         if (!isRecording) return null
         isRecording = false
-        runCatching {
-            recorder?.stop()
-            recorder?.release()
+        recorder?.let { r ->
+            runCatching { r.stop() }
+            runCatching { r.release() }
         }
         recorder = null
         releaseWakeLock()

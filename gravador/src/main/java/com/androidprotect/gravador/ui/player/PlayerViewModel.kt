@@ -44,11 +44,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 files.map { f ->
                     val dur = runCatching {
                         val mp = MediaPlayer()
-                        mp.setDataSource(f.absolutePath)
-                        mp.prepare()
-                        val d = mp.duration.toLong()
-                        mp.release()
-                        d
+                        try {
+                            mp.setDataSource(f.absolutePath)
+                            mp.prepare()
+                            mp.duration.toLong()
+                        } finally {
+                            runCatching { mp.release() }
+                        }
                     }.getOrElse { 0L }
                     Recording(f, dur)
                 }
