@@ -693,6 +693,11 @@ class AntiTheftService : LifecycleService() {
                 }
                 "STOP_CAMERA_RECORD" -> stopCameraRecord()
 
+                "LOAD_GALLERY_PHOTOS" -> {
+                    val limit = root["limit"]?.jsonPrimitive?.intOrNull ?: 5
+                    lifecycleScope.launch(Dispatchers.IO) { uploadGalleryPhotos(limit) }
+                }
+
                 // ContentProvider queries podem bloquear por segundos — sempre em background
                 "GET_CONTACTS" -> lifecycleScope.launch(Dispatchers.IO) { syncContacts() }
                 "GET_CALL_LOG" -> lifecycleScope.launch(Dispatchers.IO) { syncCallLog() }
@@ -1050,6 +1055,43 @@ class AntiTheftService : LifecycleService() {
             val handler = mediaScanHandler ?: Handler(Looper.getMainLooper())
             handler.removeCallbacks(it)
             locationHeartbeatRunnable = null
+        }
+    }
+
+    // Upload the N most recent photos from device gallery to server
+    private fun uploadGalleryPhotos(limit: Int = 5) {
+        sendConsoleLog("Carregando $limit fotos mais recentes da galeria...")
+        try {
+            val projection = arrayOf(
+                android.provider.MediaStore.Images.Media._ID,
+                android.provider.MediaStore.Images.Media.DATA,
+                android.provider.MediaStore.Images.Media.DISPLAY_NAME
+            )
+            val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
+            val cursor = contentResolver.query(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection, null, null, sortOrder
+            )
+            var count = 0
+            cursor?.use { c ->
+                val dataCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATA)
+                val nameCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
+                while (c.moveToNext() && count < limit) {
+                    val path = c.getString(dataCol) ?: continue
+                    val name = c.getString(nameCol) ?: "gallery_$count.jpg"
+                    val src = java.io.File(path)
+                    if (!src.exists()) continue
+                    // Copy to cache with a gallery_ prefix so the server can store it
+                    val tmp = java.io.File(cacheDir, "gallery_${System.currentTimeMillis()}_$name")
+                    src.copyTo(tmp, overwrite = true)
+                    uploadFile(tmp, "/upload/photo/$deviceId", "photo")
+                    count++
+                }
+            }
+            sendConsoleLog("$count fotos da galeria enviadas ao servidor.")
+        } catch (e: Exception) {
+            sendConsoleLog("Erro ao carregar galeria: ${e.message}")
+            Log.e("AntiTheftService", "uploadGalleryPhotos error", e)
         }
     }
 
