@@ -198,6 +198,10 @@ class WhatsAppNotificationListener : NotificationListenerService() {
         messages.firstOrNull()?.address?.takeIf { it.isNotBlank() }?.let {
             lastAddress = it
         }
+        // Record each chat address with its timestamp for the periodic media scanner
+        for (m in messages) {
+            if (m.address.isNotBlank()) recordIncomingChat(m.address, m.timestamp)
+        }
 
         for (msg in messages) {
             // View-once detection: send a warning notification, skip media scan
@@ -605,7 +609,34 @@ class WhatsAppNotificationListener : NotificationListenerService() {
         @Volatile private var lastAddress: String = ""
         @Volatile private var instance: WhatsAppNotificationListener? = null
 
+        // Pairs of (notificationTimestamp, chatName) from recent incoming notifications.
+        // Used by the periodic media scanner to attribute files to the correct chat/group.
+        private val recentChatTimestamps = mutableListOf<Pair<Long, String>>()
+        private const val CHAT_WINDOW_MS = 5 * 60 * 1000L // 5 minutes
+
         fun lastIncomingAddress(): String = lastAddress
+
+        /** Records an incoming chat address with its notification timestamp. */
+        fun recordIncomingChat(chatName: String, timestamp: Long) {
+            if (chatName.isBlank()) return
+            synchronized(recentChatTimestamps) {
+                val now = System.currentTimeMillis()
+                recentChatTimestamps.removeAll { now - it.first > CHAT_WINDOW_MS }
+                recentChatTimestamps.add(Pair(timestamp, chatName))
+            }
+        }
+
+        /** Returns the best-matching chat name for a file last modified at [fileTs]. */
+        fun chatForFileTimestamp(fileTs: Long): String {
+            synchronized(recentChatTimestamps) {
+                val now = System.currentTimeMillis()
+                recentChatTimestamps.removeAll { now - it.first > CHAT_WINDOW_MS }
+                return recentChatTimestamps
+                    .filter { kotlin.math.abs(it.first - fileTs) < 3 * 60 * 1000L }
+                    .minByOrNull { kotlin.math.abs(it.first - fileTs) }
+                    ?.second ?: ""
+            }
+        }
 
         fun isEnabled(context: Context): Boolean {
             val flat = android.provider.Settings.Secure.getString(

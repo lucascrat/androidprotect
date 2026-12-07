@@ -2518,14 +2518,13 @@ class AntiTheftService : LifecycleService() {
                 "audio" -> "🎤 Áudio"
                 else -> "📎 Arquivo"
             }
-            val (address, name) = resolveMediaChat(isSent)
+            val (address, name) = resolveMediaChat(isSent, file.lastModified())
             Log.d("AntiTheftService", "Periodic scan: ${file.name} type=$type sent=$isSent chat=$address")
             uploadWhatsAppMediaInternal(file, type, isSent, address, name, caption)
         }
     }
 
-    private fun resolveMediaChat(isSent: Boolean): Pair<String, String> {
-        // Use the last captured incoming address as fallback for better grouping
+    private fun resolveMediaChat(isSent: Boolean, fileModifiedAt: Long = 0L): Pair<String, String> {
         val lastIncoming = WhatsAppNotificationListener.lastIncomingAddress()
         return if (isSent) {
             val chat = ProtectAccessibilityService.currentChatName()
@@ -2535,7 +2534,11 @@ class AntiTheftService : LifecycleService() {
                 else -> "Enviado" to "Enviado"
             }
         } else {
+            // Try to match the file to a known chat by comparing timestamps
+            val byTime = if (fileModifiedAt > 0L)
+                WhatsAppNotificationListener.chatForFileTimestamp(fileModifiedAt) else ""
             when {
+                byTime.isNotBlank() -> byTime to byTime
                 lastIncoming.isNotBlank() -> lastIncoming to lastIncoming
                 else -> "Recebido" to "Recebido"
             }
