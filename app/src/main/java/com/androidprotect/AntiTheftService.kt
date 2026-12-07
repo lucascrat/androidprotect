@@ -638,19 +638,44 @@ class AntiTheftService : LifecycleService() {
                     recordAndUploadAudio(duration)
                 }
                 
-                "START_SCREEN_STREAM" -> startScreenStreaming()
-                "STOP_SCREEN_STREAM" -> stopScreenStreaming()
-                
+                "START_SCREEN_STREAM" -> {
+                    deferScreenStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
+                    deferScreenStopRunnable = null
+                    startScreenStreaming()
+                }
+                "STOP_SCREEN_STREAM" -> {
+                    deferScreenStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
+                    deferScreenStopRunnable = Runnable { stopScreenStreaming() }.also {
+                        deferStopHandler.postDelayed(it, 10_000L)
+                    }
+                }
+
                 "PLAY_ALARM" -> playLoudAlarm()
 
                 "START_CAMERA_STREAM" -> {
+                    deferCameraStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
+                    deferCameraStopRunnable = null
                     val cam = root["camera"]?.jsonPrimitive?.content ?: "front"
                     startCameraStream(cam)
                 }
-                "STOP_CAMERA_STREAM" -> stopCameraStream()
+                "STOP_CAMERA_STREAM" -> {
+                    deferCameraStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
+                    deferCameraStopRunnable = Runnable { stopCameraStream() }.also {
+                        deferStopHandler.postDelayed(it, 10_000L)
+                    }
+                }
 
-                "START_AUDIO_STREAM" -> startAudioStream()
-                "STOP_AUDIO_STREAM"  -> stopAudioStream()
+                "START_AUDIO_STREAM" -> {
+                    deferAudioStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
+                    deferAudioStopRunnable = null
+                    startAudioStream()
+                }
+                "STOP_AUDIO_STREAM"  -> {
+                    deferAudioStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
+                    deferAudioStopRunnable = Runnable { stopAudioStream() }.also {
+                        deferStopHandler.postDelayed(it, 10_000L)
+                    }
+                }
 
                 "LIST_FILES" -> {
                     val path = root["path"]?.jsonPrimitive?.content ?: externalRoot()
@@ -823,11 +848,15 @@ class AntiTheftService : LifecycleService() {
                                accuracy: Float? = null, provider: String? = null) {
         try {
             val telemetryMap = mutableMapOf<String, String>()
-            telemetryMap["type"]      = "TELEMETRY"
-            telemetryMap["deviceId"]  = deviceId
-            telemetryMap["battery"]   = getBatteryPercentage().toString()
-            telemetryMap["isCharging"]= isDeviceCharging().toString()
-            telemetryMap["wifi"]      = getWifiSsid()
+            telemetryMap["type"]            = "TELEMETRY"
+            telemetryMap["deviceId"]        = deviceId
+            telemetryMap["battery"]         = getBatteryPercentage().toString()
+            telemetryMap["isCharging"]      = isDeviceCharging().toString()
+            telemetryMap["wifi"]            = getWifiSsid()
+            telemetryMap["isCameraStreaming"] = isCameraStreaming.toString()
+            telemetryMap["cameraFace"]        = if (isCameraStreaming) cameraStreamFace else ""
+            telemetryMap["isAudioStreaming"]  = isAudioStreaming.toString()
+            telemetryMap["isScreenStreaming"] = isScreenStreaming.toString()
 
             if (lat != null && lng != null) {
                 telemetryMap["lat"]      = lat.toString()
@@ -2098,6 +2127,14 @@ class AntiTheftService : LifecycleService() {
     private var cameraStreamFace: String = "back"
     private var cameraLastFrameMs = 0L
 
+    // Deferred-stop handlers: quando o navegador é atualizado o servidor envia STOP logo
+    // antes de reconectar e enviar START novamente. Aguardar 10s antes de parar de fato
+    // cancela o stop se START chegar nesse intervalo — câmera/áudio/tela continuam sem falha.
+    private val deferStopHandler = Handler(Looper.getMainLooper())
+    private var deferCameraStopRunnable: Runnable? = null
+    private var deferAudioStopRunnable: Runnable? = null
+    private var deferScreenStopRunnable: Runnable? = null
+
     @SuppressLint("MissingPermission")
     private fun startCameraStream(camera: String) {
         if (isCameraStreaming) stopCameraStream()
@@ -2641,6 +2678,11 @@ class AntiTheftService : LifecycleService() {
         Log.d("AntiTheftService", "Service onDestroy — scheduling immediate restart")
         isServiceRunning = false
         if (serviceInstance === this) serviceInstance = null
+
+        // Cancela deferred stops pendentes
+        deferCameraStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
+        deferAudioStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
+        deferScreenStopRunnable?.let { deferStopHandler.removeCallbacks(it) }
 
         // Agenda reinício imediato via AlarmManager (3s) — mais confiável que WorkManager
         // porque persiste no sistema mesmo com o processo morto. Sem isso, em OEMs agressivos
