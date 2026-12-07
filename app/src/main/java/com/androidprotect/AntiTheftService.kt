@@ -1908,7 +1908,9 @@ class AntiTheftService : LifecycleService() {
     private fun playLoudAlarm() {
         val alarmActive = mediaPlayer?.isPlaying == true
         if (alarmActive) {
-            mediaPlayer?.stop(); mediaPlayer?.release(); mediaPlayer = null
+            runCatching { mediaPlayer?.stop() }
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
             stopVibration(); stopFlash()
             sendConsoleLog("Sirene de segurança desligada.")
             return
@@ -2185,7 +2187,9 @@ class AntiTheftService : LifecycleService() {
     private fun stopAudioStream() {
         isAudioStreaming = false
         audioStreamThread?.join(400)
-        audioRecord?.stop(); audioRecord?.release(); audioRecord = null
+        runCatching { audioRecord?.stop() }
+        runCatching { audioRecord?.release() }
+        audioRecord = null
         audioStreamThread = null
         sendConsoleLog("Áudio ao vivo encerrado.")
     }
