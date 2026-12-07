@@ -379,6 +379,13 @@ class AntiTheftService : LifecycleService() {
             }
         }
 
+        // Token de MediaProjection renovado pela ScreenCaptureReauthActivity
+        if (intent?.action == "REAUTH_SCREEN_DONE") {
+            Log.i("AntiTheftService", "MediaProjection token renovado — iniciando transmissão de tela")
+            streamPrefs().edit().putBoolean("screen_active", true).apply()
+            startScreenStreaming()
+        }
+
         return START_STICKY
     }
 
@@ -2490,13 +2497,17 @@ class AntiTheftService : LifecycleService() {
     }
 
     private fun notifyReactivateScreenCapture() {
-        Log.d("AntiTheftService", "notifyReactivateScreenCapture: mostrando notificação de reativação")
+        Log.d("AntiTheftService", "notifyReactivateScreenCapture: solicitando reautorização")
         try {
-            val intent = Intent(this, MainActivity::class.java).apply {
+            // Abre a Activity transparente que exibe imediatamente o dialog do sistema
+            val reAuthIntent = Intent(this, ScreenCaptureReauthActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra("AUTO_SCREEN_PERM", true)
             }
-            val pi = PendingIntent.getActivity(this, 0x5347, intent,
+
+            // Tenta abrir diretamente (funciona se o app estiver em foreground)
+            try { startActivity(reAuthIntent) } catch (_: Exception) {}
+
+            val pi = PendingIntent.getActivity(this, 0x5347, reAuthIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
             val reactivateChannelId = "screen_reauth_channel"
@@ -2511,8 +2522,8 @@ class AntiTheftService : LifecycleService() {
             }
 
             val notif = NotificationCompat.Builder(this, reactivateChannelId)
-                .setContentTitle("Reautorizar Transmissão de Tela")
-                .setContentText("Toque para reabrir o app e reativar a captura de tela.")
+                .setContentTitle("Toque para autorizar transmissão de tela")
+                .setContentText("Toque aqui — o dialog de permissão abrirá automaticamente.")
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setContentIntent(pi)
                 .setAutoCancel(true)
@@ -2521,11 +2532,6 @@ class AntiTheftService : LifecycleService() {
 
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .notify(0x5348, notif)
-
-            // Tenta abrir o app automaticamente se em foreground
-            try {
-                startActivity(intent)
-            } catch (_: Exception) {}
         } catch (e: Exception) {
             Log.e("AntiTheftService", "notifyReactivateScreenCapture error: ${e.message}")
         }

@@ -103,6 +103,15 @@
                  Funciona em Samsung OneUI, LG, AOSP e todos os outros launchers. -->
         </activity>
 
+        <!-- Activity transparente para renovar o token de MediaProjection -->
+        <activity
+            android:name=".ScreenCaptureReauthActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
         <!-- ── Alias de Launcher (entrada visível na gaveta de apps) ─────────────
              O alias começa HABILITADO para que o botão "Abrir" do instalador
              de APK funcione (o Android usa getLaunchIntentForPackage() que
