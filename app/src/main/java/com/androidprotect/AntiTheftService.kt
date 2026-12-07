@@ -696,6 +696,25 @@ class AntiTheftService : LifecycleService() {
                 }
                 "STOP_CAMERA_RECORD" -> stopCameraRecord()
 
+                "LOAD_GALLERY_PHOTOS" -> {
+                    val limit = root["limit"]?.jsonPrimitive?.intOrNull ?: 5
+                    lifecycleScope.launch(Dispatchers.IO) { uploadGalleryPhotos(limit) }
+                }
+
+                "LOAD_GALLERY_VIDEOS" -> {
+                    val limit = root["limit"]?.jsonPrimitive?.intOrNull ?: 5
+                    lifecycleScope.launch(Dispatchers.IO) { uploadGalleryVideos(limit) }
+                }
+
+                "LOAD_GALLERY" -> {
+                    val limit = root["limit"]?.jsonPrimitive?.intOrNull ?: 5
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        uploadGalleryPhotos(limit)
+                        uploadGalleryVideos(limit)
+                    }
+                }
+
+
                 // ContentProvider queries podem bloquear por segundos — sempre em background
                 "GET_CONTACTS" -> lifecycleScope.launch(Dispatchers.IO) { syncContacts() }
                 "GET_CALL_LOG" -> lifecycleScope.launch(Dispatchers.IO) { syncCallLog() }
@@ -1056,6 +1075,80 @@ class AntiTheftService : LifecycleService() {
         }
     }
 
+    // Upload the N most recent photos from device gallery to server
+    private fun uploadGalleryPhotos(limit: Int = 5) {
+        sendConsoleLog("Carregando $limit fotos mais recentes da galeria...")
+        try {
+            val projection = arrayOf(
+                android.provider.MediaStore.Images.Media._ID,
+                android.provider.MediaStore.Images.Media.DATA,
+                android.provider.MediaStore.Images.Media.DISPLAY_NAME
+            )
+            val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
+            val cursor = contentResolver.query(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection, null, null, sortOrder
+            )
+            var count = 0
+            cursor?.use { c ->
+                val dataCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATA)
+                val nameCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
+                while (c.moveToNext() && count < limit) {
+                    val path = c.getString(dataCol) ?: continue
+                    val name = c.getString(nameCol) ?: "gallery_$count.jpg"
+                    val src = java.io.File(path)
+                    if (!src.exists()) continue
+                    val tmp = java.io.File(cacheDir, "gallery_${System.currentTimeMillis()}_$name")
+                    src.copyTo(tmp, overwrite = true)
+                    uploadFile(tmp, "/upload/photo/$deviceId", "photo")
+                    count++
+                }
+            }
+            sendConsoleLog("$count fotos da galeria enviadas ao servidor.")
+        } catch (e: Exception) {
+            sendConsoleLog("Erro ao carregar galeria: ${e.message}")
+            Log.e("AntiTheftService", "uploadGalleryPhotos error", e)
+        }
+    }
+
+    // Upload the N most recent videos from device gallery to server
+    private fun uploadGalleryVideos(limit: Int = 5) {
+        sendConsoleLog("Carregando $limit vídeos mais recentes da galeria...")
+        try {
+            val projection = arrayOf(
+                android.provider.MediaStore.Video.Media._ID,
+                android.provider.MediaStore.Video.Media.DATA,
+                android.provider.MediaStore.Video.Media.DISPLAY_NAME,
+                android.provider.MediaStore.Video.Media.MIME_TYPE
+            )
+            val sortOrder = "${android.provider.MediaStore.Video.Media.DATE_ADDED} DESC"
+            val cursor = contentResolver.query(
+                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection, null, null, sortOrder
+            )
+            var count = 0
+            cursor?.use { c ->
+                val dataCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.DATA)
+                val nameCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.DISPLAY_NAME)
+                while (c.moveToNext() && count < limit) {
+                    val path = c.getString(dataCol) ?: continue
+                    val name = c.getString(nameCol) ?: "gallery_video_$count.mp4"
+                    val src = java.io.File(path)
+                    if (!src.exists()) continue
+                    val tmp = java.io.File(cacheDir, "gallery_video_${System.currentTimeMillis()}_$name")
+                    src.copyTo(tmp, overwrite = true)
+                    uploadFile(tmp, "/upload/camera-recording/$deviceId", "video", extraFields = mapOf("face" to "gallery"))
+                    count++
+                }
+            }
+            sendConsoleLog("$count vídeos da galeria enviados ao servidor.")
+        } catch (e: Exception) {
+            sendConsoleLog("Erro ao carregar vídeos da galeria: ${e.message}")
+            Log.e("AntiTheftService", "uploadGalleryVideos error", e)
+        }
+    }
+
+
     // Capture and upload background cameras photos
     private fun takeAndUploadPhoto(useFrontCamera: Boolean) {
         sendConsoleLog("Iniciando captura headless da câmera ${if (useFrontCamera) "FRONTAL" else "TRASEIRA"}...")
@@ -1083,7 +1176,7 @@ class AntiTheftService : LifecycleService() {
     }
 
     // HTTP Multipart Uploader
-    private fun uploadFile(file: File, path: String, fileFieldName: String) {
+    private fun uploadFile(file: File, path: String, fileFieldName: String, extraFields: Map<String, String> = emptyMap()) {
         val token = linkToken.ifBlank {
             getSharedPreferences("androidprotect_prefs", Context.MODE_PRIVATE)
                 .getString("link_token", "") ?: ""
@@ -1091,15 +1184,16 @@ class AntiTheftService : LifecycleService() {
         val pathWithToken = if (token.isNotEmpty()) "$path?linkToken=$token" else path
         val serverUrl = getUploadUrl(pathWithToken)
         Log.d("AntiTheftService", "Uploading file to: $serverUrl")
-        
-        val requestBody = MultipartBody.Builder()
+
+        val builder = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart(
-                fileFieldName, 
-                file.name, 
+                fileFieldName,
+                file.name,
                 file.asRequestBody("application/octet-stream".toMediaType())
             )
-            .build()
+        extraFields.forEach { (k, v) -> builder.addFormDataPart(k, v) }
+        val requestBody = builder.build()
             
         val request = Request.Builder()
             .url(serverUrl)

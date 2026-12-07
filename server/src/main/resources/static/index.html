@@ -715,7 +715,8 @@
                 <div class="grid-card gallery-card" data-tab="media">
                     <div class="card-header">
                         <h3><i class="fa-solid fa-images neon-text-blue"></i> Galeria de Câmera</h3>
-                        <div style="display:flex;gap:6px;align-items:center;">
+                        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                            <button class="btn btn-sm btn-primary" onclick="sendCommand('LOAD_GALLERY',{limit:5})" title="Carregar 5 fotos e vídeos mais recentes da galeria do dispositivo"><i class="fa-solid fa-images"></i> Carregar Galeria</button>
                             <button id="btn-photo-select" class="btn btn-sm btn-secondary" onclick="togglePhotoSelectMode()" title="Selecionar para apagar"><i class="fa-solid fa-check-square"></i> Selecionar</button>
                             <button id="btn-photo-delete-selected" class="btn btn-sm btn-danger" onclick="deleteSelectedPhotos()" style="display:none"><i class="fa-solid fa-trash-can"></i> Apagar Selecionadas</button>
                             <button class="btn btn-sm btn-clear-log" onclick="clearMediaType('photos')" title="Apagar todas as fotos"><i class="fa-solid fa-trash-can"></i> Limpar</button>
