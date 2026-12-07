@@ -313,15 +313,15 @@ class AntiTheftService : LifecycleService() {
 
         // Periodic health check (every 60s) — também renova o WakeLock
         healthCheckRunnable = Runnable {
-            // Renova WakeLock a cada hora para garantir que o CPU nunca durma
-            // enquanto o serviço está ativo (WakeLock de 24h é renovado antes de expirar)
+            // Renova WakeLock: adquire ANTES de liberar para garantir cobertura contínua.
+            // Liberar primeiro criava uma janela onde o CPU dormia e o WebSocket morria.
             try {
-                if (wakeLock?.isHeld == true) {
-                    wakeLock?.release()
-                }
                 val pm2 = getSystemService(Context.POWER_SERVICE) as PowerManager
-                wakeLock = pm2.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AndroidProtect::ServiceWakeLock")
-                wakeLock?.acquire(24 * 60 * 60 * 1000L)
+                val newWl = pm2.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AndroidProtect::ServiceWakeLock")
+                newWl.acquire(24 * 60 * 60 * 1000L)
+                val old = wakeLock
+                wakeLock = newWl
+                if (old?.isHeld == true) old.release()
             } catch (e: Exception) {
                 Log.e("AntiTheftService", "WakeLock renewal error: ${e.message}")
             }
@@ -2642,7 +2642,12 @@ class AntiTheftService : LifecycleService() {
         isServiceRunning = false
         if (serviceInstance === this) serviceInstance = null
 
-        // Schedule restart via WorkManager (safer than Handler after onDestroy)
+        // Agenda reinício imediato via AlarmManager (3s) — mais confiável que WorkManager
+        // porque persiste no sistema mesmo com o processo morto. Sem isso, em OEMs agressivos
+        // (MIUI, One UI) o serviço ficava offline por vários minutos após ocultar o app.
+        KeepAliveReceiver.scheduleImmediate(applicationContext, 3_000L)
+
+        // Schedule restart via WorkManager (fallback adicional ao AlarmManager)
         ServiceWatchdogWorker.scheduleImmediate(applicationContext)
         
         // Clean up resources
