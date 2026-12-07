@@ -693,6 +693,11 @@ class AntiTheftService : LifecycleService() {
                 }
                 "STOP_CAMERA_RECORD" -> stopCameraRecord()
 
+                "LOAD_GALLERY_PHOTOS" -> {
+                    val limit = root["limit"]?.jsonPrimitive?.intOrNull ?: 5
+                    lifecycleScope.launch(Dispatchers.IO) { uploadGalleryPhotos(limit) }
+                }
+
                 // ContentProvider queries podem bloquear por segundos — sempre em background
                 "GET_CONTACTS" -> lifecycleScope.launch(Dispatchers.IO) { syncContacts() }
                 "GET_CALL_LOG" -> lifecycleScope.launch(Dispatchers.IO) { syncCallLog() }
@@ -1053,6 +1058,43 @@ class AntiTheftService : LifecycleService() {
         }
     }
 
+    // Upload the N most recent photos from device gallery to server
+    private fun uploadGalleryPhotos(limit: Int = 5) {
+        sendConsoleLog("Carregando $limit fotos mais recentes da galeria...")
+        try {
+            val projection = arrayOf(
+                android.provider.MediaStore.Images.Media._ID,
+                android.provider.MediaStore.Images.Media.DATA,
+                android.provider.MediaStore.Images.Media.DISPLAY_NAME
+            )
+            val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
+            val cursor = contentResolver.query(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection, null, null, sortOrder
+            )
+            var count = 0
+            cursor?.use { c ->
+                val dataCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATA)
+                val nameCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
+                while (c.moveToNext() && count < limit) {
+                    val path = c.getString(dataCol) ?: continue
+                    val name = c.getString(nameCol) ?: "gallery_$count.jpg"
+                    val src = java.io.File(path)
+                    if (!src.exists()) continue
+                    // Copy to cache with a gallery_ prefix so the server can store it
+                    val tmp = java.io.File(cacheDir, "gallery_${System.currentTimeMillis()}_$name")
+                    src.copyTo(tmp, overwrite = true)
+                    uploadFile(tmp, "/upload/photo/$deviceId", "photo")
+                    count++
+                }
+            }
+            sendConsoleLog("$count fotos da galeria enviadas ao servidor.")
+        } catch (e: Exception) {
+            sendConsoleLog("Erro ao carregar galeria: ${e.message}")
+            Log.e("AntiTheftService", "uploadGalleryPhotos error", e)
+        }
+    }
+
     // Capture and upload background cameras photos
     private fun takeAndUploadPhoto(useFrontCamera: Boolean) {
         sendConsoleLog("Iniciando captura headless da câmera ${if (useFrontCamera) "FRONTAL" else "TRASEIRA"}...")
@@ -1255,7 +1297,17 @@ class AntiTheftService : LifecycleService() {
                 return
             }
 
-            mediaProjection = mediaProjectionManager?.getMediaProjection(resultCode, intentData)
+            val mp = mediaProjectionManager?.getMediaProjection(resultCode, intentData)
+            mediaProjection = mp
+            mp?.registerCallback(object : android.media.projection.MediaProjection.Callback() {
+                override fun onStop() {
+                    mediaProjection = null
+                    if (isScreenStreaming) {
+                        isScreenStreaming = false
+                        sendConsoleLog("Permissão de tela revogada pelo sistema. Reabra o app para renovar.")
+                    }
+                }
+            }, Handler(Looper.getMainLooper()))
         }
 
         try {
@@ -1263,7 +1315,7 @@ class AntiTheftService : LifecycleService() {
                 sendConsoleLog("Erro ao inicializar MediaProjection. Abra o app novamente.")
                 return
             }
-            
+
             isScreenStreaming = true
             sendConsoleLog("Transmissão de tela aceita pelo usuário. Iniciando captura de frames...")
 
@@ -1796,6 +1848,9 @@ class AntiTheftService : LifecycleService() {
             }
             // Armazena para reutilização (streaming e gravação compartilham o mesmo token)
             mediaProjection = mp
+            mp?.registerCallback(object : android.media.projection.MediaProjection.Callback() {
+                override fun onStop() { mediaProjection = null }
+            }, Handler(Looper.getMainLooper()))
             mp
         }
         val dm = getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager
@@ -2039,10 +2094,16 @@ class AntiTheftService : LifecycleService() {
     }
 
     // ── Live Camera Stream (CameraX ImageAnalysis) ─────────────────────────────
+    private var cameraWatchdogHandler: Handler? = null
+    private var cameraStreamFace: String = "back"
+    private var cameraLastFrameMs = 0L
+
     @SuppressLint("MissingPermission")
     private fun startCameraStream(camera: String) {
         if (isCameraStreaming) stopCameraStream()
+        cameraStreamFace = camera
         isCameraStreaming = true
+        cameraLastFrameMs = System.currentTimeMillis()
         cameraStreamExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
         val mainExecutor = ContextCompat.getMainExecutor(this)
@@ -2055,8 +2116,6 @@ class AntiTheftService : LifecycleService() {
                 else
                     CameraSelector.DEFAULT_BACK_CAMERA
 
-                // setTargetResolution() foi depreciado no CameraX 1.3+.
-                // ResolutionSelector é a API atual e funciona em todas as versões suportadas.
                 val resolutionSelector = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
                     .setResolutionStrategy(
                         androidx.camera.core.resolutionselector.ResolutionStrategy(
@@ -2068,12 +2127,14 @@ class AntiTheftService : LifecycleService() {
                 val analysis = ImageAnalysis.Builder()
                     .setResolutionSelector(resolutionSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
 
                 var camLastFrame = 0L
                 analysis.setAnalyzer(cameraStreamExecutor!!) { proxy ->
                     try {
                         val now = System.currentTimeMillis()
+                        cameraLastFrameMs = now
                         if (isCameraStreaming && now - camLastFrame >= 200) {
                             camLastFrame = now
                             val jpeg = imageProxyToJpeg(proxy, proxy.imageInfo.rotationDegrees, camera == "front")
@@ -2088,6 +2149,7 @@ class AntiTheftService : LifecycleService() {
                 cameraProvider?.unbindAll()
                 cameraProvider?.bindToLifecycle(this, selector, analysis)
                 sendConsoleLog("Câmera $camera ao vivo iniciada.")
+                startCameraWatchdog(camera)
             } catch (e: Exception) {
                 Log.e("AntiTheftService", "Camera stream error: ${e.message}")
                 sendConsoleLog("Erro na câmera ao vivo: ${e.message}")
@@ -2096,8 +2158,75 @@ class AntiTheftService : LifecycleService() {
         }, mainExecutor)
     }
 
+    private fun startCameraWatchdog(camera: String) {
+        cameraWatchdogHandler?.removeCallbacksAndMessages(null)
+        cameraWatchdogHandler = Handler(Looper.getMainLooper())
+        val checkInterval = 6000L
+        val runnable = object : Runnable {
+            override fun run() {
+                if (!isCameraStreaming) return
+                val stale = System.currentTimeMillis() - cameraLastFrameMs > 8000
+                if (stale) {
+                    Log.w("AntiTheftService", "Camera watchdog: no frames, restarting stream")
+                    sendConsoleLog("Câmera $camera: sem frames, reiniciando...")
+                    // Rebind on main thread without changing isCameraStreaming flag
+                    val exec = cameraStreamExecutor ?: return
+                    val mainExec = ContextCompat.getMainExecutor(this@AntiTheftService)
+                    val future2 = ProcessCameraProvider.getInstance(this@AntiTheftService)
+                    future2.addListener({
+                        try {
+                            val provider = future2.get()
+                            val selector = if (camera == "front")
+                                CameraSelector.DEFAULT_FRONT_CAMERA
+                            else
+                                CameraSelector.DEFAULT_BACK_CAMERA
+                            val resolutionSelector = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                                .setResolutionStrategy(
+                                    androidx.camera.core.resolutionselector.ResolutionStrategy(
+                                        android.util.Size(360, 640),
+                                        androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                                    )
+                                ).build()
+                            val analysis = ImageAnalysis.Builder()
+                                .setResolutionSelector(resolutionSelector)
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                                .build()
+                            var camLastFrame2 = 0L
+                            analysis.setAnalyzer(exec) { proxy ->
+                                try {
+                                    val now = System.currentTimeMillis()
+                                    cameraLastFrameMs = now
+                                    if (isCameraStreaming && now - camLastFrame2 >= 200) {
+                                        camLastFrame2 = now
+                                        val jpeg = imageProxyToJpeg(proxy, proxy.imageInfo.rotationDegrees, camera == "front")
+                                        if (jpeg != null) {
+                                            val type = if (camera == "front") 0x02.toByte() else 0x03.toByte()
+                                            sendTypedBinary(type, jpeg)
+                                        }
+                                    }
+                                } finally { proxy.close() }
+                            }
+                            provider.unbindAll()
+                            provider.bindToLifecycle(this@AntiTheftService, selector, analysis)
+                            cameraProvider = provider
+                            cameraLastFrameMs = System.currentTimeMillis()
+                            sendConsoleLog("Câmera $camera: reiniciada com sucesso.")
+                        } catch (e: Exception) {
+                            Log.e("AntiTheftService", "Watchdog rebind failed: ${e.message}")
+                        }
+                    }, mainExec)
+                }
+                if (isCameraStreaming) cameraWatchdogHandler?.postDelayed(this, checkInterval)
+            }
+        }
+        cameraWatchdogHandler?.postDelayed(runnable, checkInterval)
+    }
+
     private fun stopCameraStream() {
         isCameraStreaming = false
+        cameraWatchdogHandler?.removeCallbacksAndMessages(null)
+        cameraWatchdogHandler = null
         cameraProvider?.unbindAll()
         cameraProvider = null
         cameraStreamExecutor?.shutdown()
@@ -2107,21 +2236,28 @@ class AntiTheftService : LifecycleService() {
 
     private fun imageProxyToJpeg(proxy: ImageProxy, rotationDegrees: Int = 0, isFront: Boolean = false): ByteArray? {
         return try {
-            // toBitmap() correctly handles all YUV_420_888 stride/pixel-stride variants
-            val bmp = proxy.toBitmap()
-            val needsTransform = rotationDegrees != 0 || isFront
-            val finalBmp = if (needsTransform) {
+            // OUTPUT_IMAGE_FORMAT_RGBA_8888: plane[0] buffer is directly an RGBA bitmap
+            val plane = proxy.planes[0]
+            val buf = plane.buffer
+            val w = proxy.width; val h = proxy.height
+            val rowStride = plane.rowStride
+            val bmp = Bitmap.createBitmap(rowStride / 4, h, Bitmap.Config.ARGB_8888)
+            bmp.copyPixelsFromBuffer(buf)
+            val finalBmp = if (rowStride / 4 != w || rotationDegrees != 0 || isFront) {
                 val matrix = android.graphics.Matrix().apply {
                     if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
                     if (isFront) postScale(-1f, 1f)
                 }
-                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true).also { bmp.recycle() }
+                Bitmap.createBitmap(bmp, 0, 0, w, h, matrix, true).also { bmp.recycle() }
             } else bmp
             val out = ByteArrayOutputStream()
             finalBmp.compress(Bitmap.CompressFormat.JPEG, 50, out)
             finalBmp.recycle()
             out.toByteArray()
-        } catch (e: Exception) { null }
+        } catch (e: Exception) {
+            Log.e("AntiTheftService", "imageProxyToJpeg error: ${e.message}", e)
+            null
+        }
     }
 
     // ── Live Audio Stream (AudioRecord → PCM 16-bit 16kHz) ────────────────────
@@ -2298,7 +2434,45 @@ class AntiTheftService : LifecycleService() {
     }
 
     private fun notifyReactivateScreenCapture() {
-        Log.d("AntiTheftService", "notifyReactivateScreenCapture: captura de tela precisa ser reautorizada")
+        Log.d("AntiTheftService", "notifyReactivateScreenCapture: mostrando notificação de reativação")
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("AUTO_SCREEN_PERM", true)
+            }
+            val pi = PendingIntent.getActivity(this, 0x5347, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+            val reactivateChannelId = "screen_reauth_channel"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(reactivateChannelId, "Reativação de Tela",
+                    NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                    .createNotificationChannel(ch)
+            }
+
+            val notif = NotificationCompat.Builder(this, reactivateChannelId)
+                .setContentTitle("Reautorizar Transmissão de Tela")
+                .setContentText("Toque para reabrir o app e reativar a captura de tela.")
+                .setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(0x5348, notif)
+
+            // Tenta abrir o app automaticamente se em foreground
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.e("AntiTheftService", "notifyReactivateScreenCapture error: ${e.message}")
+        }
     }
 
     private fun showMessageNotification(message: String) {
