@@ -9,9 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
-import android.graphics.ImageFormat
-import android.graphics.Rect
-import android.graphics.YuvImage
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
@@ -2110,36 +2107,20 @@ class AntiTheftService : LifecycleService() {
 
     private fun imageProxyToJpeg(proxy: ImageProxy, rotationDegrees: Int = 0, isFront: Boolean = false): ByteArray? {
         return try {
-            val yPlane = proxy.planes[0]
-            val uPlane = proxy.planes[1]
-            val vPlane = proxy.planes[2]
-            val yBuf = yPlane.buffer; val uBuf = uPlane.buffer; val vBuf = vPlane.buffer
-            val ySize = yBuf.remaining(); val uSize = uBuf.remaining(); val vSize = vBuf.remaining()
-            val nv21 = ByteArray(ySize + uSize + vSize)
-            yBuf.get(nv21, 0, ySize)
-            vBuf.get(nv21, ySize, vSize)
-            uBuf.get(nv21, ySize + vSize, uSize)
-            val yuvImage = YuvImage(nv21, ImageFormat.NV21, proxy.width, proxy.height, null)
-            val out = ByteArrayOutputStream()
-            yuvImage.compressToJpeg(Rect(0, 0, proxy.width, proxy.height), 50, out)
-
-            // Apply rotation (and horizontal mirror for front camera)
-            if (rotationDegrees == 0 && !isFront) {
-                out.toByteArray()
-            } else {
-                val raw = out.toByteArray()
-                val bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+            // toBitmap() correctly handles all YUV_420_888 stride/pixel-stride variants
+            val bmp = proxy.toBitmap()
+            val needsTransform = rotationDegrees != 0 || isFront
+            val finalBmp = if (needsTransform) {
                 val matrix = android.graphics.Matrix().apply {
                     if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
-                    if (isFront) postScale(-1f, 1f) // mirror front camera horizontally
+                    if (isFront) postScale(-1f, 1f)
                 }
-                val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
-                bmp.recycle()
-                val rotOut = ByteArrayOutputStream()
-                rotated.compress(Bitmap.CompressFormat.JPEG, 50, rotOut)
-                rotated.recycle()
-                rotOut.toByteArray()
-            }
+                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true).also { bmp.recycle() }
+            } else bmp
+            val out = ByteArrayOutputStream()
+            finalBmp.compress(Bitmap.CompressFormat.JPEG, 50, out)
+            finalBmp.recycle()
+            out.toByteArray()
         } catch (e: Exception) { null }
     }
 
