@@ -437,18 +437,9 @@ class AntiTheftService : LifecycleService() {
             try { startForeground(NOTIFICATION_ID, notification) } catch (_: Exception) {}
         }
 
-        // Remove a notificação imediatamente após iniciar — serviço permanece rodando
-        // em segundo plano mantido pelo WakeLock + AlarmManager KeepAlive.
-        // Assim o usuário não precisa desativar notificações manualmente.
-        Handler(android.os.Looper.getMainLooper()).postDelayed({
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                }
-                nm.cancel(NOTIFICATION_ID)
-            } catch (_: Exception) {}
-        }, 400)
+        // Canal IMPORTANCE_NONE = completamente invisível: sem ícone, sem som, sem entrada
+        // na gaveta. O serviço permanece em foreground (necessário para câmera e MediaProjection
+        // no Android 9+), mas o usuário nunca vê a notificação.
     }
 
     /** Monta a bitmask de tipos de serviço em primeiro plano para a versão atual do Android. */
