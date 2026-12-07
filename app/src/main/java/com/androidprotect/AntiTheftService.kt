@@ -93,7 +93,7 @@ import java.util.concurrent.TimeUnit
 class AntiTheftService : LifecycleService() {
 
     companion object {
-        const val CHANNEL_ID = "antitheft_security_channel"
+        const val CHANNEL_ID = "protect_svc_v2"
         const val NOTIFICATION_ID = 998877
 
         var serverIpAddress: String = "androidprotect.appbr.pro"
