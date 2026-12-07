@@ -87,7 +87,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopPlayback() {
         progressJob?.cancel()
-        player?.runCatching { stop(); release() }
+        player?.let { mp ->
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+        }
         player = null
         _playingFile.value = null
         _progressMs.value = 0L
