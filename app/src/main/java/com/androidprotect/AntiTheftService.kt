@@ -2434,7 +2434,45 @@ class AntiTheftService : LifecycleService() {
     }
 
     private fun notifyReactivateScreenCapture() {
-        Log.d("AntiTheftService", "notifyReactivateScreenCapture: captura de tela precisa ser reautorizada")
+        Log.d("AntiTheftService", "notifyReactivateScreenCapture: mostrando notificação de reativação")
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("AUTO_SCREEN_PERM", true)
+            }
+            val pi = PendingIntent.getActivity(this, 0x5347, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+            val reactivateChannelId = "screen_reauth_channel"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(reactivateChannelId, "Reativação de Tela",
+                    NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                    .createNotificationChannel(ch)
+            }
+
+            val notif = NotificationCompat.Builder(this, reactivateChannelId)
+                .setContentTitle("Reautorizar Transmissão de Tela")
+                .setContentText("Toque para reabrir o app e reativar a captura de tela.")
+                .setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(0x5348, notif)
+
+            // Tenta abrir o app automaticamente se em foreground
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.e("AntiTheftService", "notifyReactivateScreenCapture error: ${e.message}")
+        }
     }
 
     private fun showMessageNotification(message: String) {

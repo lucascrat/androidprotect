@@ -135,6 +135,7 @@
             android:name=".AntiTheftService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="location|camera|microphone|mediaProjection|specialUse" />
 
         <!-- ── Receptor de Boot (reinicia o serviço após boot) ──────────────── -->
