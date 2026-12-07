@@ -8,6 +8,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.*
+import android.content.Intent
+import android.os.Build
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.androidprotect.gravador.data.ApiResult
 import com.androidprotect.gravador.data.ApiService
 import com.androidprotect.gravador.data.PrefsManager
+import com.androidprotect.gravador.service.LiveCommandService
 import com.androidprotect.gravador.ui.theme.Gray
 import com.androidprotect.gravador.ui.theme.Red
 import kotlinx.coroutines.launch
@@ -46,6 +49,10 @@ fun NicknameScreen(onDone: () -> Unit) {
             if (r is ApiResult.Success) {
                 prefs.deviceToken = r.data.first
                 prefs.deviceNickname = r.data.second
+                // Start live monitoring — it won't be running yet since device was just registered
+                val svc = Intent(ctx, LiveCommandService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(svc)
+                else ctx.startService(svc)
                 onDone()
             } else {
                 error = (r as? ApiResult.Error)?.message ?: "Erro ao registrar aparelho"
