@@ -1009,6 +1009,19 @@ function handleJsonMessage(data) {
                 renderDeviceList();
                 if (currentDeviceId === data.deviceId) {
                     updateActiveDeviceUI(dev);
+                    // Clear all live streams so stale badges and state don't persist
+                    stopLocalScreenUI();
+                    stopLocalCameraUI();
+                    if (isAudioStreaming) {
+                        isAudioStreaming = false;
+                        if (audioCtx) { audioCtx.close(); audioCtx = null; }
+                        const audioIcon = document.getElementById('btn-audio-live-icon');
+                        const audioTxt  = document.getElementById('btn-audio-live-txt');
+                        if (audioIcon) audioIcon.className = 'fa-solid fa-headphones';
+                        if (audioTxt)  audioTxt.textContent = 'Ouvir Ao Vivo';
+                        const audioBadge = document.getElementById('cam-audio-badge');
+                        if (audioBadge) audioBadge.style.display = 'none';
+                    }
                 }
             }
             break;
