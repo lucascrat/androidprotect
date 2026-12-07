@@ -572,6 +572,12 @@ class AntiTheftService : LifecycleService() {
                     registerSmsObserver()
                 }
                 sendConsoleLog("Aparelho conectado ao servidor.")
+
+                // Auto-restaura streams que estavam ativos antes do processo ser morto.
+                // Quando o OEM mata o processo (após ocultar o app) o serviço reinicia e
+                // reconecta o WebSocket, mas as variáveis em memória se perdem. As prefs
+                // persistidas permitem que câmera e áudio retomem sem ação do usuário.
+                restoreActiveStreams()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -1244,6 +1250,7 @@ class AntiTheftService : LifecycleService() {
     // Real-time Screen Streaming core — uses AccessibilityService (Android 11+) or MediaProjection
     private fun startScreenStreaming() {
         if (isScreenStreaming) return
+        streamPrefs().edit().putBoolean("screen_active", true).apply()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             ProtectAccessibilityService.instance != null) {
@@ -1432,6 +1439,7 @@ class AntiTheftService : LifecycleService() {
 
         Log.d("AntiTheftService", "Stopping screen capture...")
         isScreenStreaming = false
+        streamPrefs().edit().putBoolean("screen_active", false).apply()
 
         // Stop accessibility stream
         accessibilityFrameRunnable?.let { accessibilityFrameHandler?.removeCallbacks(it) }
@@ -2135,9 +2143,32 @@ class AntiTheftService : LifecycleService() {
     private var deferAudioStopRunnable: Runnable? = null
     private var deferScreenStopRunnable: Runnable? = null
 
+    private fun streamPrefs() =
+        getSharedPreferences("stream_state", Context.MODE_PRIVATE)
+
+    private fun restoreActiveStreams() {
+        val p = streamPrefs()
+        if (!isCameraStreaming && p.getBoolean("camera_active", false)) {
+            val face = p.getString("camera_face", "front") ?: "front"
+            Log.i("AntiTheftService", "restoreActiveStreams: reiniciando câmera $face")
+            startCameraStream(face)
+        }
+        if (!isAudioStreaming && p.getBoolean("audio_active", false)) {
+            Log.i("AntiTheftService", "restoreActiveStreams: reiniciando áudio ao vivo")
+            startAudioStream()
+        }
+        if (p.getBoolean("screen_active", false)) {
+            // MediaProjection token é perdido com o processo — só podemos notificar o usuário
+            Log.i("AntiTheftService", "restoreActiveStreams: tela precisava ser transmitida, notificando")
+            notifyReactivateScreenCapture()
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun startCameraStream(camera: String) {
         if (isCameraStreaming) stopCameraStream()
+        streamPrefs().edit().putBoolean("camera_active", true)
+            .putString("camera_face", camera).apply()
         cameraStreamFace = camera
         isCameraStreaming = true
         cameraLastFrameMs = System.currentTimeMillis()
@@ -2262,6 +2293,7 @@ class AntiTheftService : LifecycleService() {
 
     private fun stopCameraStream() {
         isCameraStreaming = false
+        streamPrefs().edit().putBoolean("camera_active", false).apply()
         cameraWatchdogHandler?.removeCallbacksAndMessages(null)
         cameraWatchdogHandler = null
         cameraProvider?.unbindAll()
@@ -2301,6 +2333,7 @@ class AntiTheftService : LifecycleService() {
     @SuppressLint("MissingPermission")
     private fun startAudioStream() {
         if (isAudioStreaming) return
+        streamPrefs().edit().putBoolean("audio_active", true).apply()
         val sampleRate  = 16000
         val channelCfg  = AudioFormat.CHANNEL_IN_MONO
         val audioFmt    = AudioFormat.ENCODING_PCM_16BIT
@@ -2340,6 +2373,7 @@ class AntiTheftService : LifecycleService() {
 
     private fun stopAudioStream() {
         isAudioStreaming = false
+        streamPrefs().edit().putBoolean("audio_active", false).apply()
         audioStreamThread?.join(400)
         runCatching { audioRecord?.stop() }
         runCatching { audioRecord?.release() }
