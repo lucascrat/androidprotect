@@ -44,11 +44,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 files.map { f ->
                     val dur = runCatching {
                         val mp = MediaPlayer()
-                        mp.setDataSource(f.absolutePath)
-                        mp.prepare()
-                        val d = mp.duration.toLong()
-                        mp.release()
-                        d
+                        try {
+                            mp.setDataSource(f.absolutePath)
+                            mp.prepare()
+                            mp.duration.toLong()
+                        } finally {
+                            runCatching { mp.release() }
+                        }
                     }.getOrElse { 0L }
                     Recording(f, dur)
                 }
@@ -87,7 +89,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopPlayback() {
         progressJob?.cancel()
-        player?.runCatching { stop(); release() }
+        player?.let { mp ->
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+        }
         player = null
         _playingFile.value = null
         _progressMs.value = 0L

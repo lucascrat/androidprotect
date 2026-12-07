@@ -86,18 +86,24 @@ class RecorderService : Service() {
         currentFile = file
         startTimeMs = System.currentTimeMillis()
 
-        recorder = MediaRecorder(this).apply {
-            setAudioSource(MediaRecorder.AudioSource.MIC)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setAudioSamplingRate(16_000)
-            setAudioEncodingBitRate(128_000)
-            setAudioChannels(1)
-            setOutputFile(file.absolutePath)
-            prepare()
-            start()
+        val mr = MediaRecorder(this)
+        try {
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mr.setAudioSamplingRate(16_000)
+            mr.setAudioEncodingBitRate(128_000)
+            mr.setAudioChannels(1)
+            mr.setOutputFile(file.absolutePath)
+            mr.prepare()
+            mr.start()
+        } catch (e: Exception) {
+            runCatching { mr.release() }
+            currentFile = null
+            return null
         }
 
+        recorder = mr
         isRecording = true
         acquireWakeLock()
         // Update notification to show "recording" state
@@ -109,9 +115,9 @@ class RecorderService : Service() {
     fun stopRecording(): File? {
         if (!isRecording) return null
         isRecording = false
-        runCatching {
-            recorder?.stop()
-            recorder?.release()
+        recorder?.let { r ->
+            runCatching { r.stop() }
+            runCatching { r.release() }
         }
         recorder = null
         releaseWakeLock()
@@ -168,7 +174,7 @@ class RecorderService : Service() {
                 return@launch
             }
             audioRecord.startRecording()
-            val chunkSamples = sampleRate / 2 // 0.5-second chunks for lower latency
+            val chunkSamples = sampleRate / 5 // 200ms chunks — balance between latency and HTTP overhead
             val buffer = ShortArray(chunkSamples)
             try {
                 while (isActive && isLiveStreaming) {

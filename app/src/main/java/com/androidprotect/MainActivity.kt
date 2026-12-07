@@ -1281,6 +1281,10 @@ class MainActivity : ComponentActivity() {
                                 }, 500)
                             } else {
                                 hideLauncherIcon(context)
+                                // Agenda verificação de serviço em 5s para garantir que o serviço
+                                // permaneça ativo após a Activity encerrar (OEMs agressivos matam
+                                // processos quando o ícone do launcher é desabilitado).
+                                KeepAliveReceiver.scheduleImmediate(context, 5_000L)
                                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                                     finish()
                                 }, 2000)
