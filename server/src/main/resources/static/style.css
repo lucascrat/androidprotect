@@ -1477,6 +1477,24 @@ ul { list-style:none; }
 }
 .wa-media-file i { font-size:1rem; }
 
+/* View-once badge */
+.wa-viewonce-badge {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:8px 12px;
+  border-radius:var(--radius-xs);
+  background:rgba(255,160,0,.12);
+  border:1px solid rgba(255,160,0,.25);
+  color:#f90;
+  font-size:.8rem;
+  font-weight:600;
+  margin:2px 0;
+}
+.wa-viewonce-badge i { font-size:.9rem; }
+/* Media load error fallback */
+.wa-media-error { color:var(--text-muted); font-size:.75rem; }
+
 /* Footer */
 .wa-footer {
   padding:10px 14px;

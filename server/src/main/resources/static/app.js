@@ -3524,19 +3524,36 @@ function waIngestMessage(m) {
 
 function waAddMessage(m) {
     const isDuplicate = m.id != null && waSeenIds.has(m.id);
+    const conv = conversationsMap.get(waAddrKey(m));
+    const prevLast = conv ? [...conv.messages].sort((a,b) => a.timestamp - b.timestamp).at(-1) : null;
     waIngestMessage(m);
     if (isDuplicate) return;
     const addr = waAddrKey(m);
     if (currentWaAddress === addr) {
         const pane = document.getElementById('wa-messages');
         if (pane) {
-            const bubble = waBuildBubble(m);
-            pane.appendChild(bubble);
+            // If the new message is older than the last rendered one, re-render to maintain order
+            const lastTs = prevLast?.timestamp ?? 0;
+            if (m.timestamp < lastTs) {
+                waSelectConversation(addr);
+                return;
+            }
+            // Check if we need a new date separator
+            const newDate = new Date(m.timestamp).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+            const prevDate = prevLast ? new Date(prevLast.timestamp).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+            if (newDate !== prevDate) {
+                const sep = document.createElement('div');
+                sep.className = 'wa-date-sep';
+                sep.textContent = newDate;
+                pane.appendChild(sep);
+            }
+            pane.appendChild(waBuildBubble(m));
             requestAnimationFrame(() => {
-                pane.scrollTo({ top: pane.scrollHeight, behavior: 'instant' });
+                pane.scrollTo({ top: pane.scrollHeight, behavior: 'smooth' });
             });
         }
     }
+    waRenderSidebar();
 }
 
 function waReloadMessages(deviceId) {
@@ -3684,12 +3701,13 @@ function waSelectConversation(addr) {
     document.getElementById('wa-avatar').textContent = (displayName.replace(/\D/g, '')[0] || displayName[0] || '?').toUpperCase();
     document.getElementById('wa-footer').style.display = 'flex';
 
-    // Render messages
+    // Render messages — sort by timestamp so out-of-order deliveries don't break the timeline
     const pane = document.getElementById('wa-messages');
     pane.innerHTML = '';
 
+    const sorted = [...conv.messages].sort((a, b) => a.timestamp - b.timestamp);
     let lastDate = '';
-    conv.messages.forEach(msg => {
+    sorted.forEach(msg => {
         const msgDate = new Date(msg.timestamp).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
         if (msgDate !== lastDate) {
             const sep = document.createElement('div');
@@ -3756,10 +3774,15 @@ function waParseMediaContent(content) {
 // Friendly one-line summary for the conversation list ("🎤 Áudio" instead of a raw URL)
 function waPreviewText(content) {
     content = content || '';
+    // View-once preview
+    if (/🔒/.test(content) || /visualiza[cç][aã]o\s+[uú]nica/i.test(content)) return '🔒 Visualização única';
     const { mediaUrl, mediaType, captionText } = waParseMediaContent(content);
     if (!mediaUrl) return content;
     const label = { image: '📷 Foto', video: '🎥 Vídeo', audio: '🎤 Áudio', file: '📎 Arquivo' }[mediaType] || '📎 Arquivo';
-    return (captionText && captionText !== content) ? `${label}: ${captionText}` : label;
+    // Don't append the caption if it's just the auto-generated media type label
+    const MEDIA_LABEL_RE = /^[📷🎥🎤📎📹]\s*(Imagem|Foto|V[ií]deo|[ÁA]udio|Arquivo|Documento|Figurinha|Sticker|GIF)?$/iu;
+    const hasRealCaption = captionText && captionText !== content && !MEDIA_LABEL_RE.test(captionText.trim());
+    return hasRealCaption ? `${label}: ${captionText}` : label;
 }
 
 function waBuildBubble(msg) {
@@ -3771,12 +3794,27 @@ function waBuildBubble(msg) {
 
     const content = msg.content || '';
     let bodyHtml = '';
+
+    // View-once detection — show lock badge, don't try to render media
+    const isViewOnce = /🔒/.test(content) || /visualiza[cç][aã]o\s+[uú]nica/i.test(content) || /view\s+once/i.test(content);
+    if (isViewOnce) {
+        const voLabel = /foto|photo|imagem|image/i.test(content) ? 'Foto' : /v[ií]deo|video/i.test(content) ? 'Vídeo' : 'Mídia';
+        bodyHtml = `<div class="wa-viewonce-badge"><i class="fa-solid fa-lock"></i> Visualização única — ${voLabel}</div>`;
+        bubble.innerHTML = `${bodyHtml}<div class="wa-bubble-meta">${sourceBadge}<span class="wa-bubble-time">${time}</span>${tick}</div>`;
+        return bubble;
+    }
+
     const { mediaUrl, mediaType, captionText } = waParseMediaContent(content);
+
+    // Pattern that matches auto-generated media type labels — don't show these as caption text
+    // since the media itself already conveys the type (image, video, audio)
+    const MEDIA_LABEL_RE = /^[📷🎥🎤📎📹]\s*(Imagem|Foto|V[ií]deo|[ÁA]udio|Arquivo|Documento|Figurinha|Sticker|GIF)?$/iu;
+    const captionIsLabel = mediaUrl && MEDIA_LABEL_RE.test((captionText || '').trim());
 
     // Render media
     if (mediaType === 'image' && mediaUrl) {
         bodyHtml = `<div class="wa-media-wrap">
-            <img class="wa-bubble-img" src="${escapeHtml(mediaUrl)}" alt="imagem" onclick="window.open(this.src,'_blank')">
+            <img class="wa-bubble-img" src="${escapeHtml(mediaUrl)}" alt="imagem" loading="lazy" onclick="window.open(this.src,'_blank')" onerror="this.closest('.wa-media-wrap').innerHTML='<span class=\\'wa-bubble-text wa-media-error\\'><i class=\\'fa-solid fa-image-slash\\'></i> Imagem indisponível</span>'">
             <a class="wa-media-download" href="${escapeHtml(mediaUrl)}" download target="_blank"><i class="fa-solid fa-download"></i></a>
         </div>`;
     } else if (mediaType === 'video' && mediaUrl) {
@@ -3798,8 +3836,8 @@ function waBuildBubble(msg) {
         </div>`;
     }
 
-    // Render caption text
-    if (captionText && captionText !== content) {
+    // Render caption text — skip auto-generated labels like "📷 Imagem"
+    if (captionText && captionText !== content && !captionIsLabel) {
         bodyHtml += `<span class="wa-bubble-text">${escapeHtml(captionText)}</span>`;
     } else if (!mediaUrl) {
         bodyHtml = `<span class="wa-bubble-text">${escapeHtml(content)}</span>`;
