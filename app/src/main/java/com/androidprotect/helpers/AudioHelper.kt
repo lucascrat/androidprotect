@@ -20,23 +20,28 @@ class AudioHelper(private val context: Context) {
         try {
             val cacheDir = context.cacheDir
             outputFile = File.createTempFile("audio_rec_", ".aac", cacheDir)
-            
+
             @Suppress("DEPRECATION")
-            mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(context)
             } else {
                 MediaRecorder()
-            }.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(44100)
-                setAudioEncodingBitRate(64000)
-                setOutputFile(outputFile!!.absolutePath)
-                prepare()
-                start()
             }
-            
+            try {
+                recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                recorder.setAudioSamplingRate(44100)
+                recorder.setAudioEncodingBitRate(64000)
+                recorder.setOutputFile(outputFile!!.absolutePath)
+                recorder.prepare()
+                recorder.start()
+            } catch (e: Exception) {
+                runCatching { recorder.release() }
+                throw e
+            }
+            mediaRecorder = recorder
+
             isRecording = true
             Log.d("AudioHelper", "Started recording ambient audio to ${outputFile!!.absolutePath}")
 
@@ -55,11 +60,10 @@ class AudioHelper(private val context: Context) {
     private fun stopRecording(onComplete: (File?) -> Unit) {
         if (!isRecording) return
         
+        val recorded = mediaRecorder
         try {
-            mediaRecorder?.apply {
-                stop()
-                release()
-            }
+            runCatching { recorded?.stop() }
+            runCatching { recorded?.release() }
             Log.d("AudioHelper", "Stopped audio recording successfully")
             onComplete(outputFile)
         } catch (e: Exception) {
