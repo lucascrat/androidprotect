@@ -2071,8 +2071,11 @@ class AntiTheftService : LifecycleService() {
                     .build()
 
                 var camLastFrame = 0L
+                var camFrameCount = 0
                 analysis.setAnalyzer(cameraStreamExecutor!!) { proxy ->
                     try {
+                        camFrameCount++
+                        if (camFrameCount == 1) sendConsoleLog("Câmera $camera: primeiro frame recebido (${proxy.width}x${proxy.height} fmt=${proxy.format})")
                         val now = System.currentTimeMillis()
                         if (isCameraStreaming && now - camLastFrame >= 200) {
                             camLastFrame = now
@@ -2080,6 +2083,9 @@ class AntiTheftService : LifecycleService() {
                             if (jpeg != null) {
                                 val type = if (camera == "front") 0x02.toByte() else 0x03.toByte()
                                 sendTypedBinary(type, jpeg)
+                                if (camFrameCount <= 3) sendConsoleLog("Câmera $camera: frame ${jpeg.size}B enviado")
+                            } else {
+                                if (camFrameCount <= 5) sendConsoleLog("Câmera $camera: imageProxyToJpeg retornou null (frame $camFrameCount)")
                             }
                         }
                     } finally { proxy.close() }
@@ -2121,7 +2127,11 @@ class AntiTheftService : LifecycleService() {
             finalBmp.compress(Bitmap.CompressFormat.JPEG, 50, out)
             finalBmp.recycle()
             out.toByteArray()
-        } catch (e: Exception) { null }
+        } catch (e: Exception) {
+            Log.e("AntiTheftService", "imageProxyToJpeg error: ${e.message}", e)
+            sendConsoleLog("Erro câmera: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
     }
 
     // ── Live Audio Stream (AudioRecord → PCM 16-bit 16kHz) ────────────────────
