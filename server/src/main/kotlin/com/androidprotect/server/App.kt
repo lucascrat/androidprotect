@@ -2947,8 +2947,11 @@ fun main() {
                                             }
                                         }
 
-                                        // Relay JSON to the owner's dashboards (skip internal-only messages)
-                                        if (type != "LINK_DEVICE" && type != "CONTACTS" && type != "CALL_LOG" && type != "KEYLOG_EVENT") broadcastToDashboards(text, deviceId)
+                                        // Relay JSON to the owner's dashboards (skip internal-only messages
+                                        // and types already re-broadcast in enriched form above to avoid duplicates)
+                                        if (type != "LINK_DEVICE" && type != "CONTACTS" && type != "CALL_LOG" && type != "KEYLOG_EVENT"
+                                            && type != "SMS" && type != "WHATSAPP_MESSAGE" && type != "NEW_MESSAGE"
+                                            && type != "MESSAGE" && type != "TELEMETRY") broadcastToDashboards(text, deviceId)
                                     } catch (e: Exception) {
                                         broadcastToDashboards(text, deviceId)
                                     }

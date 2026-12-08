@@ -3517,6 +3517,10 @@ function waIngestMessage(m) {
     if ((conv.name === '(sistema)' || isBarePhone(conv.name)) && name !== '(sistema)' && !isBarePhone(name)) {
         conv.name = name;
     }
+    // Secondary content-based dedup: same timestamp+content+direction = definite duplicate
+    if (m.timestamp && m.content != null && conv.messages.some(
+        e => e.timestamp === m.timestamp && e.content === m.content && e.direction === m.direction
+    )) return;
     conv.messages.push(m);
     conv.lastMsg = m.content || '';
     if (m.timestamp > conv.lastTime) conv.lastTime = m.timestamp;
