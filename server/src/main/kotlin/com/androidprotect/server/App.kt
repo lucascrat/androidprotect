@@ -541,11 +541,26 @@ fun getSessionUserId(call: io.ktor.server.application.ApplicationCall): Int? {
     }
 }
 
-// Landing-page CMS is restricted to a fixed allowlist of admin emails — registration is public,
+// Landing-page CMS is restricted to an admin email allowlist — registration is public,
 // so "any authenticated session" is not enough to gate edits to the public marketing site.
+// The allowlist is stored in AppSettings (key "landing_admin_email") so the super admin
+// can update it at runtime; env var LANDING_ADMIN_EMAILS is used as the initial value.
 val landingAdminEmails: Set<String> by lazy {
     (System.getenv("LANDING_ADMIN_EMAILS") ?: "lucas@gmail.com")
         .split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+}
+
+fun resolvedLandingAdminEmails(): Set<String> {
+    return try {
+        val dbValue = getSetting("landing_admin_email", "")
+        if (dbValue.isNotBlank()) {
+            dbValue.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+        } else {
+            landingAdminEmails
+        }
+    } catch (_: Exception) {
+        landingAdminEmails
+    }
 }
 
 // Validate the caller is both an authenticated session AND an allowlisted landing admin.
@@ -557,7 +572,7 @@ suspend fun assertLandingAdmin(call: io.ktor.server.application.ApplicationCall)
         return null
     }
     val email = transaction { UsersTable.select { UsersTable.id eq userId }.firstOrNull()?.get(UsersTable.email) }
-    if (email == null || email.lowercase() !in landingAdminEmails) {
+    if (email == null || email.lowercase() !in resolvedLandingAdminEmails()) {
         call.respond(io.ktor.http.HttpStatusCode.Forbidden, mapOf("error" to "Acesso restrito ao administrador"))
         return null
     }

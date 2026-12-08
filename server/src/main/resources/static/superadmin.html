@@ -412,7 +412,7 @@ input:checked+.slider:before{transform:translateX(17px)}
             </div>
           </div>
           <div class="table-box">
-            <div class="table-header"><h3>🔐 Alterar Senha</h3></div>
+            <div class="table-header"><h3>🔐 Alterar Senha (Super Admin)</h3></div>
             <div style="padding:18px">
               <div class="form-group">
                 <label>Senha Atual</label>
@@ -427,6 +427,33 @@ input:checked+.slider:before{transform:translateX(17px)}
                 <input type="password" id="confirmPass" placeholder="Repita a nova senha">
               </div>
               <button class="btn btn-primary" onclick="changePassword()">Alterar Senha</button>
+            </div>
+          </div>
+          <div class="table-box" style="grid-column:1/-1">
+            <div class="table-header"><h3>🔑 Acesso ao Painel CMS (<span style="color:var(--accent)">admpainel.appbr.pro</span>)</h3></div>
+            <div style="padding:18px">
+              <p style="color:var(--sub);font-size:.82rem;margin-bottom:16px">E-mail e senha de acesso ao painel de conteúdo do site. O usuário deve existir na plataforma.</p>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>E-mail atual</label>
+                  <input type="text" id="landingAdminEmailCurrent" readonly style="background:var(--surface2);cursor:default">
+                </div>
+                <div class="form-group">
+                  <label>Novo E-mail <span style="font-weight:400;color:var(--sub)">(deixe em branco para manter)</span></label>
+                  <input type="email" id="landingAdminEmail" placeholder="ex: admin@seudominio.com">
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Nova Senha <span style="font-weight:400;color:var(--sub)">(deixe em branco para manter)</span></label>
+                  <input type="password" id="landingAdminPass" placeholder="Min 6 caracteres">
+                </div>
+                <div class="form-group">
+                  <label>Confirmar Nova Senha</label>
+                  <input type="password" id="landingAdminPassConfirm" placeholder="Repita a senha">
+                </div>
+              </div>
+              <button class="btn btn-primary" onclick="saveLandingAdmin()">Salvar Acesso CMS</button>
             </div>
           </div>
         </div>
@@ -1074,6 +1101,32 @@ async function loadTerms() {
 async function loadSettings() {
   const r = await sa('GET', '/api/superadmin/settings');
   if (r.trial_days) document.getElementById('settingTrialDays').value = r.trial_days;
+  loadLandingAdmin();
+}
+
+async function loadLandingAdmin() {
+  const r = await sa('GET', '/api/superadmin/landing-admin');
+  if (r.email) document.getElementById('landingAdminEmailCurrent').value = r.email;
+}
+
+async function saveLandingAdmin() {
+  const email = document.getElementById('landingAdminEmail').value.trim();
+  const pass  = document.getElementById('landingAdminPass').value;
+  const conf  = document.getElementById('landingAdminPassConfirm').value;
+  if (!email && !pass) { alert('Informe pelo menos o e-mail ou a nova senha'); return; }
+  if (pass && pass !== conf) { alert('As senhas não coincidem'); return; }
+  if (pass && pass.length < 6) { alert('Senha deve ter pelo menos 6 caracteres'); return; }
+  const body = {};
+  if (email) body.email = email;
+  if (pass)  body.password = pass;
+  const r = await sa('PUT', '/api/superadmin/landing-admin', body);
+  if (r.ok) {
+    alert('✅ Acesso CMS atualizado com sucesso!');
+    document.getElementById('landingAdminEmail').value = '';
+    document.getElementById('landingAdminPass').value = '';
+    document.getElementById('landingAdminPassConfirm').value = '';
+    loadLandingAdmin();
+  } else alert(r.error || 'Erro ao salvar');
 }
 
 async function saveSettings() {

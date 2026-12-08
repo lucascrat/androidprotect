@@ -643,6 +643,61 @@ fun Routing.superAdminRoutes() {
         }
     }
 
+    // ── GET /api/superadmin/landing-admin — retorna e-mail atual do admin do painel CMS ──
+    get("/api/superadmin/landing-admin") {
+        if (getSuperAdminToken(call) == null)
+            return@get call.respondJson(HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+        try {
+            val dbEmail = getSetting("landing_admin_email", "")
+            val email = if (dbEmail.isNotBlank()) dbEmail
+                        else (System.getenv("LANDING_ADMIN_EMAILS") ?: "lucas@gmail.com")
+                            .split(",").first().trim()
+            call.respondJson(mapOf("email" to email))
+        } catch (e: Exception) {
+            call.respondJson(HttpStatusCode.InternalServerError, mapOf("error" to (e.message ?: "Erro interno")))
+        }
+    }
+
+    // ── PUT /api/superadmin/landing-admin — atualiza e-mail e/ou senha do admin do painel CMS ──
+    put("/api/superadmin/landing-admin") {
+        if (getSuperAdminToken(call) == null)
+            return@put call.respondJson(HttpStatusCode.Unauthorized, mapOf("error" to "Não autenticado"))
+        try {
+            val body     = call.receive<Map<String, String>>()
+            val newEmail = body["email"]?.trim()?.lowercase()
+            val newPass  = body["password"]
+
+            if (newEmail.isNullOrBlank() && newPass.isNullOrBlank())
+                return@put call.respondJson(HttpStatusCode.BadRequest, mapOf("error" to "Informe e-mail ou senha"))
+
+            if (!newEmail.isNullOrBlank()) {
+                if (!newEmail.contains("@"))
+                    return@put call.respondJson(HttpStatusCode.BadRequest, mapOf("error" to "E-mail inválido"))
+                setSetting("landing_admin_email", newEmail)
+            }
+
+            if (!newPass.isNullOrBlank()) {
+                if (newPass.length < 6)
+                    return@put call.respondJson(HttpStatusCode.BadRequest, mapOf("error" to "Senha deve ter pelo menos 6 caracteres"))
+                val targetEmail = newEmail
+                    ?: getSetting("landing_admin_email", "").takeIf { it.isNotBlank() }
+                    ?: (System.getenv("LANDING_ADMIN_EMAILS") ?: "lucas@gmail.com").split(",").first().trim()
+                val updated = transaction {
+                    UsersTable.update({ UsersTable.email eq targetEmail }) {
+                        it[UsersTable.passHash] = hashPassword(newPass)
+                    }
+                }
+                if (updated == 0)
+                    return@put call.respondJson(HttpStatusCode.NotFound,
+                        mapOf("error" to "Usuário '$targetEmail' não encontrado. Crie o usuário antes de alterar a senha."))
+            }
+
+            call.respondJson(mapOf("ok" to true))
+        } catch (e: Exception) {
+            call.respondJson(HttpStatusCode.InternalServerError, mapOf("error" to (e.message ?: "Erro interno")))
+        }
+    }
+
     // ── GET /api/superadmin/terms-acceptances ──────────────────────────────
     get("/api/superadmin/terms-acceptances") {
         if (getSuperAdminToken(call) == null)
