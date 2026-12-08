@@ -1557,46 +1557,56 @@ fun main() {
             delete("/uploads/{id}/media/{type}") {
                 val id   = call.parameters["id"]   ?: return@delete call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Missing device ID"))
                 val type = call.parameters["type"] ?: return@delete call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Missing type"))
-                if (!assertDeviceOwner(call, id)) return@delete
+                try {
+                    if (!assertDeviceOwner(call, id)) return@delete
 
-                val singleTypes = setOf("photos", "audio", "screenshots", "screen-recordings", "camera-recordings", "call-recordings")
-                val typesToDelete = if (type == "all") singleTypes else {
-                    if (type !in singleTypes) return@delete call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid type"))
-                    setOf(type)
-                }
+                    val singleTypes = setOf("photos", "audio", "screenshots", "screen-recordings", "camera-recordings", "call-recordings")
+                    val typesToDelete = if (type == "all") singleTypes else {
+                        if (type !in singleTypes) return@delete call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid type"))
+                        setOf(type)
+                    }
 
-                var deletedCount = 0
-                val client = s3Client
-                if (client != null) {
-                    try {
-                        for (t in typesToDelete) {
-                            val prefix = "uploads/$id/$t/"
-                            val listReq = ListObjectsV2Request.builder().bucket(r2BucketName).prefix(prefix).build()
-                            val objects = client.listObjectsV2(listReq).contents()
-                            if (objects.isNotEmpty()) {
-                                val identifiers = objects.map { ObjectIdentifier.builder().key(it.key()).build() }
-                                val delReq = DeleteObjectsRequest.builder()
-                                    .bucket(r2BucketName)
-                                    .delete(software.amazon.awssdk.services.s3.model.Delete.builder().objects(identifiers).build())
-                                    .build()
-                                client.deleteObjects(delReq)
-                                deletedCount += objects.size
+                    var deletedCount = 0
+                    val client = s3Client
+                    if (client != null) {
+                        try {
+                            for (t in typesToDelete) {
+                                val prefix = "uploads/$id/$t/"
+                                val listReq = ListObjectsV2Request.builder().bucket(r2BucketName).prefix(prefix).build()
+                                val objects = client.listObjectsV2(listReq).contents()
+                                if (objects.isNotEmpty()) {
+                                    val identifiers = objects.map { ObjectIdentifier.builder().key(it.key()).build() }
+                                    val delReq = DeleteObjectsRequest.builder()
+                                        .bucket(r2BucketName)
+                                        .delete(software.amazon.awssdk.services.s3.model.Delete.builder().objects(identifiers).build())
+                                        .build()
+                                    client.deleteObjects(delReq)
+                                    deletedCount += objects.size
+                                }
                             }
+                            call.respond(mapOf("ok" to true, "deleted" to deletedCount))
+                            return@delete
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            println("R2: Failed to bulk-delete type $type: ${e.message}")
                         }
-                        call.respond(mapOf("ok" to true, "deleted" to deletedCount))
-                        return@delete
-                    } catch (e: Exception) {
-                        println("R2: Failed to bulk-delete type $type: ${e.message}")
                     }
-                }
-                // Local fallback
-                for (t in typesToDelete) {
-                    val dir = File("uploads/$id/$t")
-                    if (dir.exists() && dir.isDirectory) {
-                        dir.listFiles()?.forEach { f -> f.delete(); deletedCount++ }
+                    // Local fallback
+                    for (t in typesToDelete) {
+                        val dir = File("uploads/$id/$t")
+                        if (dir.exists() && dir.isDirectory) {
+                            dir.listFiles()?.forEach { f -> f.delete(); deletedCount++ }
+                        }
                     }
+                    call.respond(mapOf("ok" to true, "deleted" to deletedCount))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    println("DELETE /uploads/$id/media/$type error: ${e.javaClass.name}: ${e.message}")
+                    e.printStackTrace()
+                    try { call.respond(HttpStatusCode.InternalServerError, mapOf("error" to (e.message ?: "Internal server error"))) } catch (_: Exception) {}
                 }
-                call.respond(mapOf("ok" to true, "deleted" to deletedCount))
             }
 
             // Serve local uploaded photos (only used when R2 is not configured)
