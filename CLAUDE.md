@@ -8,7 +8,7 @@ App Android de monitoramento remoto (câmera, tela, áudio, localização) com p
 - **Branch de desenvolvimento:** `claude/app-nao-abre-instalacao-siqgcg`
 - **Painel web:** `https://androidprotect.appbr.pro`
 - **Deploy:** Coolify em `https://appbr.pro` (credenciais em variáveis de ambiente, não commitar)
-- **Versão atual:** 2.0.0 (versionCode 20)
+- **Versão atual:** 2.0.1 (versionCode 21)
 
 ---
 
@@ -99,6 +99,7 @@ keytool -genkeypair -keystore app/protect.keystore -alias protect \
 |--------|--------|----------|
 | 1.9.9 | 19 | Removido `stopForeground(true)` — restaura câmera e tela no Android 9+ |
 | 2.0.0 | 20 | `POST_NOTIFICATIONS` com `maxSdkVersion="32"` — notificação invisível no Android 13+; CHANNEL_ID novo |
+| 2.0.1 | 21 | Galeria carrega fotos + vídeos juntos; comando `LOAD_GALLERY` substitui `LOAD_GALLERY_PHOTOS`; `uploadFile()` aceita `extraFields` |
 
 ---
 
@@ -118,3 +119,15 @@ keytool -genkeypair -keystore app/protect.keystore -alias protect \
 
 ### "Serviço para quando desativo notificações (Android 13+)"
 **Solução implementada em v2.0.0:** `POST_NOTIFICATIONS` com `maxSdkVersion="32"` — no Android 13+ o app não tem permissão de notificação, `startForeground()` continua funcionando silenciosamente.
+
+---
+
+## Comandos WebSocket do Android
+
+| Comando | Parâmetros | Descrição |
+|---------|-----------|-----------|
+| `LOAD_GALLERY` | `limit` (padrão 5) | Carrega as N fotos **e** N vídeos mais recentes da galeria |
+| `LOAD_GALLERY_PHOTOS` | `limit` (padrão 5) | Carrega apenas as N fotos mais recentes |
+| `LOAD_GALLERY_VIDEOS` | `limit` (padrão 5) | Carrega apenas os N vídeos mais recentes |
+
+**Nota:** Vídeos da galeria são enviados via `/upload/camera-recording/{id}` com campo `face=gallery`, para serem listados na seção de gravações de câmera do painel.
