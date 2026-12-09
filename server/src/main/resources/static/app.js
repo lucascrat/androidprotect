@@ -2000,11 +2000,13 @@ function fetchDeviceHistory(deviceId) {
     // 3. Fetch Messages History
     waReloadMessages(deviceId);
 
-    // 4. Fetch Contacts
+    // 4. Fetch Contacts (cached from DB, then request fresh data from device)
     fetchContacts(deviceId);
+    sendCommandTo(deviceId, 'GET_CONTACTS', {});
 
-    // 5. Fetch Call Logs
+    // 5. Fetch Call Logs (cached from DB, then request fresh data from device)
     fetchCallLogs(deviceId);
+    sendCommandTo(deviceId, 'GET_CALL_LOG', {});
 
     // 6. Fetch Keylog
     fetchKeylog(deviceId);
@@ -4079,7 +4081,7 @@ function contactsApplyFilter(q) {
     if (data.length === 0) {
         list.style.display = 'none';
         empty.style.display = '';
-        empty.innerHTML = `<i class="fa-solid fa-address-book fa-2x"></i><p>${_allContacts.length === 0 ? 'Selecione um dispositivo e clique em Sync' : 'Nenhum contato encontrado'}</p>`;
+        empty.innerHTML = `<i class="fa-solid fa-address-book fa-2x"></i><p>${_allContacts.length === 0 ? 'Nenhum contato sincronizado ainda' : 'Nenhum contato encontrado'}</p>`;
         return;
     }
     list.style.display = '';
@@ -4144,7 +4146,7 @@ function calllogsApplyFilter(q) {
     if (!data || data.length === 0) {
         list.style.display = 'none';
         empty.style.display = '';
-        empty.innerHTML = `<i class="fa-solid fa-phone fa-2x"></i><p>${_allCallLogs.length === 0 ? 'Selecione um dispositivo e clique em Sync' : 'Nenhuma ligação encontrada'}</p>`;
+        empty.innerHTML = `<i class="fa-solid fa-phone fa-2x"></i><p>${_allCallLogs.length === 0 ? 'Nenhuma ligação sincronizada ainda' : 'Nenhuma ligação encontrada'}</p>`;
         return;
     }
     list.style.display = '';
