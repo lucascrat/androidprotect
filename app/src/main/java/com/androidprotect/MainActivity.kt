@@ -136,6 +136,14 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshPermStates() }
 
+    private val notifyPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshPermStates() }
+
+    private val singlePermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { refreshPermStates() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mediaProjectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -1504,35 +1512,82 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.padding(bottom = 14.dp)
                 )
 
-                PermRow("GPS (Localização)", hasLocation)
-                PermRow("Localização em Segundo Plano", hasBgLocation)
-                PermRow("Câmera", hasCamera)
-                PermRow("Microfone / Áudio", hasMic)
-                PermRow("Estado do Telefone (IMEI/SIM)", hasPhone)
+                PermRow("GPS (Localização)", hasLocation) {
+                    singlePermLauncher.launch(arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ))
+                }
+                PermRow("Localização em Segundo Plano", hasBgLocation) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                        bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                }
+                PermRow("Câmera", hasCamera) {
+                    singlePermLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                }
+                PermRow("Microfone / Áudio", hasMic) {
+                    singlePermLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                }
+                PermRow("Estado do Telefone (IMEI/SIM)", hasPhone) {
+                    singlePermLauncher.launch(arrayOf(Manifest.permission.READ_PHONE_STATE))
+                }
                 SmsPermRow("Receber SMS (backup sem internet)", hasSms) {
                     smsPermLauncher.launch(arrayOf(
                         Manifest.permission.RECEIVE_SMS,
                         Manifest.permission.READ_SMS
                     ))
                 }
-                PermRow("Reconhecimento de Movimento", hasActivity)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) PermRow("Notificações", hasNotify)
+                PermRow("Reconhecimento de Movimento", hasActivity) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                        singlePermLauncher.launch(arrayOf(Manifest.permission.ACTIVITY_RECOGNITION))
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                    PermRow("Notificações", hasNotify) {
+                        notifyPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                 PermRow(
                     if (hasAccessibility) "Captura de Tela Permanente ✓" else "Captura de Tela (Acessibilidade)",
                     hasAccessibility
-                )
+                ) {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
                 PermRow(
                     if (hasWhatsAppListener) "Monitor WhatsApp ✓" else "Monitor WhatsApp (notificações)",
                     hasWhatsAppListener
-                )
-                if (!hasAccessibility) PermRow("Transmissão de Tela (temporária)", hasScreen)
-                PermRow("Administrador do Dispositivo", hasAdmin)
-                PermRow("Acesso a Todos os Arquivos", hasAllFiles)
+                ) {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+                if (!hasAccessibility) PermRow("Transmissão de Tela (temporária)", hasScreen) {
+                    scheduleScreenCaptureRequest(0)
+                }
+                PermRow("Administrador do Dispositivo", hasAdmin) {
+                    val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                        putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
+                    }
+                    adminLauncher.launch(intent)
+                }
+                PermRow("Acesso a Todos os Arquivos", hasAllFiles) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                        startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
-                    PermRow("Sem otimização de bateria", !isBatteryOptimized)
+                    PermRow("Sem otimização de bateria", !isBatteryOptimized) {
+                        startActivity(Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            android.net.Uri.parse("package:$packageName")
+                        ))
+                    }
                 // Samsung Android 12+: permissão para alarmes exatos (necessário para KeepAlive)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-                    PermRow("Alarmes exatos (KeepAlive)", hasExactAlarm)
+                    PermRow("Alarmes exatos (KeepAlive)", hasExactAlarm) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                            exactAlarmLauncher.launch(
+                                Intent(
+                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                    android.net.Uri.parse("package:$packageName")
+                                )
+                            )
+                    }
 
                 Spacer(Modifier.height(16.dp))
                 HorizontalDivider(color = Color(0xFF1E2235), thickness = 1.dp)
@@ -3097,7 +3152,7 @@ class MainActivity : ComponentActivity() {
         }
 
     @Composable
-    fun PermRow(label: String, granted: Boolean) {
+    fun PermRow(label: String, granted: Boolean, onActivate: (() -> Unit)? = null) {
         Row(
             Modifier.fillMaxWidth().padding(vertical = 6.dp),
             Arrangement.SpaceBetween, Alignment.CenterVertically
@@ -3108,6 +3163,14 @@ class MainActivity : ComponentActivity() {
                     Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF39FF14), modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("OK", color = Color(0xFF39FF14), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            } else if (onActivate != null) {
+                TextButton(
+                    onClick = onActivate,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF00CFFF))
+                ) {
+                    Text("Ativar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
