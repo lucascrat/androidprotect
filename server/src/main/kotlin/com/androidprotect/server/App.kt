@@ -123,10 +123,12 @@ fun nominatimGeocode(lat: Double, lng: Double): Map<String, String>? {
         geocodeCache.remove(key)
     }
     val result = nominatimGeocodeRaw(lat, lng) ?: return null
+    // Re-check in case another coroutine stored a fresh entry while we were fetching
+    geocodeCache[key]?.let { (cached, expiry) -> if (now < expiry) return cached }
     if (geocodeCache.size >= GEOCODE_CACHE_MAX) {
         geocodeCache.entries.sortedBy { it.value.second }.take(200).forEach { geocodeCache.remove(it.key) }
     }
-    geocodeCache[key] = Pair(result, now + GEOCODE_CACHE_TTL_MS)
+    geocodeCache.putIfAbsent(key, Pair(result, now + GEOCODE_CACHE_TTL_MS))
     return result
 }
 
@@ -655,6 +657,15 @@ fun initDatabase() {
         SchemaUtils.createMissingTablesAndColumns(UsersTable, DevicesTable, MessagesTable, ContactsTable, CallLogsTable, KeylogTable,
             PlansTable, SubscriptionsTable, PaymentsTable, AppSettingsTable, SuperAdminTable, SuperAdminSessionsTable, LocationHistoryTable, BannedDevicesTable, DisguiseConfigTable, TermsAcceptanceTable, GravadorDevicesTable) // migrate new columns on existing installs
 
+        // Create performance indexes for the most common query patterns.
+        // IF NOT EXISTS makes this safe to re-run on every startup.
+        exec("CREATE INDEX IF NOT EXISTS idx_telemetry_device_ts ON telemetry(device_id, timestamp)")
+        exec("CREATE INDEX IF NOT EXISTS idx_location_history_device_ts ON location_history(device_id, timestamp)")
+        exec("CREATE INDEX IF NOT EXISTS idx_messages_device_ts ON messages(device_id, timestamp)")
+        exec("CREATE INDEX IF NOT EXISTS idx_messages_device_addr ON messages(device_id, address)")
+        exec("CREATE INDEX IF NOT EXISTS idx_security_logs_device_ts ON security_logs(device_id, timestamp)")
+        exec("CREATE INDEX IF NOT EXISTS idx_keylog_device_ts ON keylog(device_id, timestamp)")
+
         // Reset all devices to offline state initially on server start
         DevicesTable.update {
             it[DevicesTable.isOnline] = false
@@ -691,8 +702,10 @@ fun startDeviceCleanupJob() {
         while (true) {
             kotlinx.coroutines.delay(3_600_000L) // run every hour
             val nowMs = System.currentTimeMillis()
-            val trialLimit = nowMs - 7L * 24 * 60 * 60 * 1000   // 7 days
-            val waitLimit  = nowMs - 48L * 60 * 60 * 1000        // 48 hours
+            val trialLimit    = nowMs - 7L  * 24 * 60 * 60 * 1000  // 7 days
+            val waitLimit     = nowMs - 48L * 60 * 60 * 1000        // 48 hours
+            val retentionCutoff = nowMs - 90L * 24 * 60 * 60 * 1000 // 90 days
+
             transaction {
                 // Delete expired trial devices (7 days exceeded, still inactive)
                 val expiredTrialIds = DevicesTable
@@ -711,6 +724,10 @@ fun startDeviceCleanupJob() {
                         if (ws != null && ws < waitLimit) row[DevicesTable.id] else null
                     }
                 for (devId in expiredWaitIds) DevicesTable.deleteWhere { DevicesTable.id eq devId }
+
+                // Purge high-volume tables older than 90 days to prevent unbounded growth
+                TelemetryTable.deleteWhere { TelemetryTable.timestamp less retentionCutoff }
+                LogsTable.deleteWhere { LogsTable.timestamp less retentionCutoff }
             }
         }
     }
@@ -1883,14 +1900,20 @@ fun main() {
                 call.respond(combined)
             }
 
-            // REST Endpoint to fetch message history
+            // REST Endpoint to fetch message history with optional cursor-based pagination.
+            // ?before=<timestamp> returns messages older than that timestamp (exclusive).
+            // ?limit=<n> caps the result (1–500, default 200).
             get("/api/device/{id}/messages-history") {
                 val id = call.parameters["id"] ?: return@get call.respond(mapOf("error" to "Missing device ID"))
                 if (!assertDeviceOwner(call, id)) return@get
+                val before = call.request.queryParameters["before"]?.toLongOrNull() ?: Long.MAX_VALUE
+                val limit  = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 200
                 val history = transaction {
-                    MessagesTable.select { MessagesTable.deviceId eq id }
+                    MessagesTable.select {
+                        (MessagesTable.deviceId eq id) and (MessagesTable.timestamp less before)
+                    }
                         .orderBy(MessagesTable.timestamp to SortOrder.DESC)
-                        .limit(200)
+                        .limit(limit)
                         .map {
                             MessageItem(
                                 id = it[MessagesTable.id],
@@ -2995,6 +3018,7 @@ fun main() {
                 } finally {
                     // Only clean up if THIS session is still the active one (not replaced by a reconnect)
                     val removed = deviceSessions.remove(deviceId, this)
+                    if (removed) deviceConnectTimestamps.remove(deviceId)
 
                     if (removed) {
                         // Grace period: aguarda 60s antes de marcar offline.
