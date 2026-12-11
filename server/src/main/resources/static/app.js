@@ -3589,7 +3589,7 @@ function waAddMessage(m) {
             // If the new message is older than the last rendered one, re-render to maintain order
             const lastTs = prevLast?.timestamp ?? 0;
             if (m.timestamp < lastTs) {
-                waSelectConversation(addr);
+                _waRenderChatMessages(false);
                 return;
             }
             // Check if we need a new date separator
@@ -3674,7 +3674,19 @@ function waExportConversation() {
     URL.revokeObjectURL(a.href);
 }
 
+let _waFilterQuery = '';
+let _waRenderSidebarPending = false;
+
 function waRenderSidebar() {
+    if (_waRenderSidebarPending) return;
+    _waRenderSidebarPending = true;
+    requestAnimationFrame(() => {
+        _waRenderSidebarPending = false;
+        _waRenderSidebarNow();
+    });
+}
+
+function _waRenderSidebarNow() {
     const list = document.getElementById('wa-convlist');
     if (!list) return;
 
@@ -3686,8 +3698,19 @@ function waRenderSidebar() {
         );
     }
 
+    // Text filter: search in conversationsMap data (not DOM) so hidden platforms are found too
+    if (_waFilterQuery) {
+        const q = _waFilterQuery;
+        entries = entries.filter(([addr, conv]) => {
+            const name = (waNormalizeChatKey(conv.name) || '').toLowerCase();
+            const preview = waPreviewText(conv.lastMsg).toLowerCase();
+            return addr.toLowerCase().includes(q) || name.includes(q) || preview.includes(q);
+        });
+    }
+
     if (entries.length === 0) {
-        const emptyLabel = currentMsgPlatform === 'all' ? 'Nenhuma conversa' : `Nenhuma mensagem de ${waPlatformLabel(currentMsgPlatform)}`;
+        const emptyLabel = _waFilterQuery ? 'Nenhuma conversa encontrada'
+            : currentMsgPlatform === 'all' ? 'Nenhuma conversa' : `Nenhuma mensagem de ${waPlatformLabel(currentMsgPlatform)}`;
         list.innerHTML = `<div class="wa-convlist-empty"><i class="fa-solid fa-comment-slash"></i><p>${emptyLabel}</p></div>`;
         waUpdatePlatformBadges();
         return;
@@ -3733,12 +3756,16 @@ function waRenderSidebar() {
     waUpdatePlatformBadges();
 }
 
+const WA_MSG_PAGE_SIZE = 100;
+let _waMsgPage = 1;
+
 function waSelectConversation(addr) {
     currentWaAddress = addr;
     const conv = conversationsMap.get(addr);
     if (!conv) return;
 
     conv.unread = 0;
+    _waMsgPage = 1;
 
     // Sidebar active state
     document.querySelectorAll('.wa-conv-item').forEach(el => {
@@ -3755,13 +3782,40 @@ function waSelectConversation(addr) {
     document.getElementById('wa-avatar').textContent = (displayName.replace(/\D/g, '')[0] || displayName[0] || '?').toUpperCase();
     document.getElementById('wa-footer').style.display = 'flex';
 
-    // Render messages — sort by timestamp so out-of-order deliveries don't break the timeline
+    _waRenderChatMessages(false);
+
+    // Mobile: switch to chat pane (single-pane navigation)
+    if (window.innerWidth <= 767) {
+        document.querySelector('.wa-body')?.classList.add('wa-in-chat');
+    }
+}
+
+function waLoadOlderMsgs() {
+    _waMsgPage++;
+    _waRenderChatMessages(true);
+}
+
+function _waRenderChatMessages(keepScroll) {
+    const conv = conversationsMap.get(currentWaAddress);
+    if (!conv) return;
     const pane = document.getElementById('wa-messages');
+    const sorted = [...conv.messages].sort((a, b) => a.timestamp - b.timestamp);
+    const total = sorted.length;
+    const startIdx = Math.max(0, total - _waMsgPage * WA_MSG_PAGE_SIZE);
+    const page = sorted.slice(startIdx);
+
     pane.innerHTML = '';
 
-    const sorted = [...conv.messages].sort((a, b) => a.timestamp - b.timestamp);
+    if (startIdx > 0) {
+        const btn = document.createElement('div');
+        btn.className = 'wa-load-older';
+        btn.style.cssText = 'text-align:center;padding:8px;';
+        btn.innerHTML = `<button onclick="waLoadOlderMsgs()" style="background:none;border:1px solid var(--border,#ccc);border-radius:16px;padding:4px 14px;font-size:12px;cursor:pointer;color:var(--accent,#4f8ef7);"><i class="fa-solid fa-clock-rotate-left"></i> Ver ${startIdx} mensagem${startIdx !== 1 ? 's' : ''} mais antiga${startIdx !== 1 ? 's' : ''}</button>`;
+        pane.appendChild(btn);
+    }
+
     let lastDate = '';
-    sorted.forEach(msg => {
+    page.forEach(msg => {
         const msgDate = new Date(msg.timestamp).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
         if (msgDate !== lastDate) {
             const sep = document.createElement('div');
@@ -3773,14 +3827,8 @@ function waSelectConversation(addr) {
         pane.appendChild(waBuildBubble(msg));
     });
 
-    // Scroll to bottom after rendering — use requestAnimationFrame for reliable layout
-    requestAnimationFrame(() => {
-        pane.scrollTo({ top: pane.scrollHeight, behavior: 'instant' });
-    });
-
-    // Mobile: switch to chat pane (single-pane navigation)
-    if (window.innerWidth <= 767) {
-        document.querySelector('.wa-body')?.classList.add('wa-in-chat');
+    if (!keepScroll) {
+        requestAnimationFrame(() => pane.scrollTo({ top: pane.scrollHeight, behavior: 'instant' }));
     }
 }
 
@@ -3917,8 +3965,10 @@ function waBuildBubble(msg) {
                     const playableBlob = blob.type && blob.type !== 'audio/opus'
                         ? blob
                         : new Blob([blob], { type: 'audio/ogg; codecs=opus' });
-                    audioEl.src = URL.createObjectURL(playableBlob);
+                    const blobUrl = URL.createObjectURL(playableBlob);
+                    audioEl.src = blobUrl;
                     audioEl.load();
+                    audioEl.addEventListener('ended', () => URL.revokeObjectURL(blobUrl), { once: true });
                 } else {
                     audioEl.outerHTML = `<a href="${escapeHtml(mediaUrl)}" target="_blank" download class="audio-download-link"><i class="fa-solid fa-download"></i> Baixar Áudio</a>`;
                 }
@@ -3950,13 +4000,8 @@ function waFormatPhone(addr) {
 }
 
 function waFilter(query) {
-    const q = query.toLowerCase();
-    document.querySelectorAll('.wa-conv-item').forEach(el => {
-        const name = el.querySelector('.wa-conv-name')?.textContent.toLowerCase() || '';
-        const subtitle = el.querySelector('.wa-conv-subtitle')?.textContent.toLowerCase() || '';
-        const preview = el.querySelector('.wa-conv-preview')?.textContent.toLowerCase() || '';
-        el.style.display = (!q || name.includes(q) || subtitle.includes(q) || preview.includes(q)) ? '' : 'none';
-    });
+    _waFilterQuery = (query || '').toLowerCase().trim();
+    waRenderSidebar();
 }
 
 function sendMessage() {
@@ -3968,7 +4013,7 @@ function sendMessage() {
         return;
     }
     if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ command: 'SEND_MESSAGE', deviceId: currentDeviceId, message: text }));
+        socket.send(JSON.stringify({ command: 'SEND_MESSAGE', deviceId: currentDeviceId, address: currentWaAddress, message: text }));
         input.value = '';
     } else {
         logToConsole('Sem conexão com o servidor!', 'error');
