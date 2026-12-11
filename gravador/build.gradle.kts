@@ -28,8 +28,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            // Sem suffix para manter o mesmo applicationId em debug e release
         }
     }
 
