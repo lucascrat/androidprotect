@@ -858,16 +858,40 @@ function setMapType(type) {
 // Connect to Ktor WebSocket
 let wsReconnectDelay = 1000;
 const WS_RECONNECT_MAX_DELAY = 30000;
+let wsConnected = false; // tracks dashboard WebSocket state for sendCommand guard
 
-function showDisconnectBanner(msg, isError = false) {
+// ─── Disconnect banner with live countdown ───────────────────────────────────
+let _bannerCountdownTimer  = null;
+let _bannerCountdownTarget = 0; // ms timestamp when reconnect fires
+
+function showDisconnectBanner(msg, isError = false, countdownMs = 0) {
     const banner = document.getElementById('disconnect-banner');
     if (!banner) return;
-    banner.textContent = (isError ? '⚠️ ' : '🔴 ') + msg;
     banner.className = 'disconnect-banner' + (isError ? ' disconnect-banner-error' : '');
     banner.style.display = 'flex';
+
+    if (_bannerCountdownTimer) { clearInterval(_bannerCountdownTimer); _bannerCountdownTimer = null; }
+
+    if (countdownMs > 0) {
+        _bannerCountdownTarget = Date.now() + countdownMs;
+        const prefix = isError ? '⚠️ ' : '🔴 ';
+        const update = () => {
+            const rem = Math.max(0, Math.ceil((_bannerCountdownTarget - Date.now()) / 1000));
+            banner.textContent = `${prefix}${msg.replace(/\d+s/, rem + 's')}`;
+            if (rem <= 0 && _bannerCountdownTimer) {
+                clearInterval(_bannerCountdownTimer);
+                _bannerCountdownTimer = null;
+            }
+        };
+        update();
+        _bannerCountdownTimer = setInterval(update, 500);
+    } else {
+        banner.textContent = (isError ? '⚠️ ' : '🔴 ') + msg;
+    }
 }
 
 function hideDisconnectBanner() {
+    if (_bannerCountdownTimer) { clearInterval(_bannerCountdownTimer); _bannerCountdownTimer = null; }
     const banner = document.getElementById('disconnect-banner');
     if (banner) banner.style.display = 'none';
 }
@@ -933,13 +957,15 @@ function connectWebSocket() {
 
     socket.onopen = () => {
         wsReconnectDelay = 1000; // reset backoff on a successful connection
+        wsConnected = true;
         hideDisconnectBanner();
         logToConsole('Conectado ao servidor de controle.', 'success');
     };
 
     socket.onclose = () => {
-        const delaySec = (wsReconnectDelay / 1000).toFixed(0);
-        showDisconnectBanner(`Conexão perdida. Reconectando em ${delaySec}s…`);
+        wsConnected = false;
+        const delaySec = Math.round(wsReconnectDelay / 1000);
+        showDisconnectBanner(`Conexão perdida. Reconectando em ${delaySec}s…`, false, wsReconnectDelay);
         logToConsole(`Conexão perdida. Reconectando em ${delaySec} segundos...`, 'error');
         // Cancel any pending file preview requests — they won't complete after reconnect
         Object.keys(fbPreviewPending).forEach(p => fbCancelPreview(p, null));
@@ -2560,6 +2586,7 @@ function sendCommand(command, params = {}) {
         return true;
     } else {
         logToConsole('Erro: Sem conexão com o servidor!', 'error');
+        showToast('⚠️ Sem conexão com o servidor — reconectando…', 'error');
         return false;
     }
 }

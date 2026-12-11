@@ -252,6 +252,10 @@ class AntiTheftService : LifecycleService() {
         storedDeviceId = deviceId
         serviceInstance = this
 
+        // Init persistent helpers — must happen before any upload or media observation
+        UploadQueue.init(this)
+        MediaUploadDedup.init(this)
+
         // Load preferences — custom name overrides the hardware model name
         val sharedPrefs = getSharedPreferences("androidprotect_prefs", Context.MODE_PRIVATE)
         serverIpAddress = sharedPrefs.getString("server_ip", "androidprotect.appbr.pro") ?: "androidprotect.appbr.pro"
@@ -561,6 +565,9 @@ class AntiTheftService : LifecycleService() {
                 // reconecta o WebSocket, mas as variáveis em memória se perdem. As prefs
                 // persistidas permitem que câmera e áudio retomem sem ação do usuário.
                 restoreActiveStreams()
+
+                // Retry uploads that failed on previous connection due to network errors
+                UploadQueue.flush { f, p, fn, ef -> uploadFile(f, p, fn, ef) }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -1232,8 +1239,13 @@ class AntiTheftService : LifecycleService() {
 
             override fun onFailure(call: Call, e: IOException) {
                 Log.e("AntiTheftService", "File upload network failure: ${e.message}", e)
-                sendConsoleLog("Falha de rede ao enviar arquivo: ${e.message}")
-                file.delete()
+                // Persist for retry on next WebSocket reconnect
+                val enqueued = UploadQueue.enqueue(file, path, fileFieldName, extraFields)
+                sendConsoleLog(
+                    if (enqueued) "⏳ Sem rede. Arquivo na fila — será reenviado ao reconectar."
+                    else "❌ Falha de rede ao enviar arquivo: ${e.message}"
+                )
+                file.delete() // always delete original; enqueue made a copy in persistent dir
             }
         })
     }
