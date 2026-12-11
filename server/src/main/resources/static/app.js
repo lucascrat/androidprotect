@@ -1938,22 +1938,43 @@ function selectDevice(deviceId) {
 
         // Auto-refresh contacts, call logs and keylog from the server DB so
         // the panels stay current without the user having to click Sync manually.
-        if (contactsRefreshInterval) clearInterval(contactsRefreshInterval);
-        if (calllogsRefreshInterval) clearInterval(calllogsRefreshInterval);
-        if (keylogRefreshInterval)   clearInterval(keylogRefreshInterval);
-        contactsRefreshInterval = setInterval(() => {
-            if (currentDeviceId) fetchContacts(currentDeviceId);
-        }, 30000);
-        calllogsRefreshInterval = setInterval(() => {
-            if (currentDeviceId) fetchCallLogs(currentDeviceId);
-        }, 30000);
-        keylogRefreshInterval = setInterval(() => {
-            if (currentDeviceId) fetchKeylog(currentDeviceId);
-        }, 15000); // keylog atualiza com mais frequência (novas digitações chegam rápido)
+        stopDataIntervals();
+        startDataIntervals();
     }
 
     if (window.innerWidth <= 767) closeSidebar();
 }
+
+function startDataIntervals() {
+    if (!currentDeviceId) return;
+    if (!contactsRefreshInterval) contactsRefreshInterval = setInterval(() => {
+        if (currentDeviceId) fetchContacts(currentDeviceId);
+    }, 30000);
+    if (!calllogsRefreshInterval) calllogsRefreshInterval = setInterval(() => {
+        if (currentDeviceId) fetchCallLogs(currentDeviceId);
+    }, 30000);
+    if (!keylogRefreshInterval) keylogRefreshInterval = setInterval(() => {
+        if (currentDeviceId) fetchKeylog(currentDeviceId);
+    }, 15000);
+}
+
+function stopDataIntervals() {
+    if (contactsRefreshInterval) { clearInterval(contactsRefreshInterval); contactsRefreshInterval = null; }
+    if (calllogsRefreshInterval) { clearInterval(calllogsRefreshInterval); calllogsRefreshInterval = null; }
+    if (keylogRefreshInterval)   { clearInterval(keylogRefreshInterval);   keylogRefreshInterval   = null; }
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        stopDataIntervals();
+    } else if (currentDeviceId) {
+        // Re-fetch immediately when tab becomes visible again (data may be stale)
+        fetchContacts(currentDeviceId);
+        fetchCallLogs(currentDeviceId);
+        fetchKeylog(currentDeviceId);
+        startDataIntervals();
+    }
+});
 
 // Update Top Bar & Status of selected device
 function updateActiveDeviceUI(device) {
@@ -4065,6 +4086,8 @@ document.addEventListener('fullscreenchange', () => {
 // CONTACTS
 // ═══════════════════════════════════════════════════════════════════════════
 let _allContacts = [];
+let _contactsPage = 1;
+const CONTACTS_PAGE_SIZE = 100;
 
 // Load already-synced contacts from the server DB. Called when a device is
 // selected — instant, no round-trip to the device.
@@ -4091,10 +4114,12 @@ function syncContacts() {
 
 function contactsRender(rows) {
     _allContacts = rows;
+    _contactsPage = 1;
     contactsApplyFilter(document.getElementById('contacts-search')?.value || '');
 }
 
-function contactsFilter(q) { contactsApplyFilter(q); }
+function contactsFilter(q) { _contactsPage = 1; contactsApplyFilter(q); }
+function contactsLoadMore() { _contactsPage++; contactsApplyFilter(document.getElementById('contacts-search')?.value || ''); }
 
 function contactsApplyFilter(q) {
     const list  = document.getElementById('contacts-list');
@@ -4113,7 +4138,9 @@ function contactsApplyFilter(q) {
     }
     list.style.display = '';
     empty.style.display = 'none';
-    list.innerHTML = data.map(c => {
+    const page = data.slice(0, _contactsPage * CONTACTS_PAGE_SIZE);
+    const remaining = data.length - page.length;
+    list.innerHTML = page.map(c => {
         const initials = (c.name || '?').split(' ').slice(0,2).map(w => w[0]).join('').toUpperCase();
         const color = contactAvatarColor(c.name);
         return `<li class="contact-item">
@@ -4123,7 +4150,7 @@ function contactsApplyFilter(q) {
                 <span class="contact-phone">${escapeHtml(c.phone)}</span>
             </div>
         </li>`;
-    }).join('');
+    }).join('') + (remaining > 0 ? `<li class="load-more-item" onclick="contactsLoadMore()" style="list-style:none;text-align:center;padding:10px;cursor:pointer;color:var(--accent,#4f8ef7);font-size:13px;"><i class="fa-solid fa-chevron-down"></i> Carregar mais ${remaining} contato${remaining !== 1 ? 's' : ''}</li>` : '');
 }
 
 function contactAvatarColor(name) {
@@ -4137,6 +4164,8 @@ function contactAvatarColor(name) {
 // CALL LOGS
 // ═══════════════════════════════════════════════════════════════════════════
 let _allCallLogs = [];
+let _calllogsPage = 1;
+const CALLLOGS_PAGE_SIZE = 50;
 
 function syncCallLogs() {
     if (!currentDeviceId) { logToConsole('Nenhum dispositivo selecionado!', 'error'); return; }
@@ -4156,10 +4185,12 @@ function fetchCallLogs(deviceId) {
 
 function calllogsRender(rows) {
     _allCallLogs = rows || [];
+    _calllogsPage = 1;
     calllogsApplyFilter(document.getElementById('calllogs-search')?.value || '');
 }
 
-function calllogsFilter(q) { calllogsApplyFilter(q); }
+function calllogsFilter(q) { _calllogsPage = 1; calllogsApplyFilter(q); }
+function calllogsLoadMore() { _calllogsPage++; calllogsApplyFilter(document.getElementById('calllogs-search')?.value || ''); }
 
 function calllogsApplyFilter(q) {
     const list  = document.getElementById('calllogs-list');
@@ -4178,7 +4209,9 @@ function calllogsApplyFilter(q) {
     }
     list.style.display = '';
     empty.style.display = 'none';
-    list.innerHTML = data.map(c => {
+    const page = data.slice(0, _calllogsPage * CALLLOGS_PAGE_SIZE);
+    const remaining = data.length - page.length;
+    list.innerHTML = page.map(c => {
         const typeIcon = {
             incoming: '<i class="fa-solid fa-phone-arrow-down-left cl-incoming"></i>',
             outgoing: '<i class="fa-solid fa-phone-arrow-up-right cl-outgoing"></i>',
@@ -4195,7 +4228,7 @@ function calllogsApplyFilter(q) {
             </div>
             <span class="cl-dur">${dur}</span>
         </li>`;
-    }).join('');
+    }).join('') + (remaining > 0 ? `<li class="load-more-item" onclick="calllogsLoadMore()" style="list-style:none;text-align:center;padding:10px;cursor:pointer;color:var(--accent,#4f8ef7);font-size:13px;"><i class="fa-solid fa-chevron-down"></i> Carregar mais ${remaining} ligaç${remaining !== 1 ? 'ões' : 'ão'}</li>` : '');
 }
 
 function fmtDuration(secs) {
@@ -4208,6 +4241,8 @@ function fmtDuration(secs) {
 // KEYLOG
 // ═══════════════════════════════════════════════════════════════════════════
 let _allKeylog = [];
+let _keylogPage = 1;
+const KEYLOG_PAGE_SIZE = 50;
 
 function fetchKeylog(deviceId) {
     const id = deviceId || currentDeviceId;
@@ -4217,6 +4252,7 @@ function fetchKeylog(deviceId) {
         .then(rows => {
             if (id !== currentDeviceId) return;
             _allKeylog = rows;
+            _keylogPage = 1;
             keylogApplyFilter(document.getElementById('keylog-search')?.value || '');
         })
         .catch(e => console.error('fetchKeylog:', e));
@@ -4231,7 +4267,8 @@ function keylogAppend(data) {
     keylogApplyFilter(document.getElementById('keylog-search')?.value || '');
 }
 
-function keylogFilter(q) { keylogApplyFilter(q); }
+function keylogFilter(q) { _keylogPage = 1; keylogApplyFilter(q); }
+function keylogLoadMore() { _keylogPage++; keylogApplyFilter(document.getElementById('keylog-search')?.value || ''); }
 
 function keylogApplyFilter(q) {
     const list  = document.getElementById('keylog-list');
@@ -4250,7 +4287,9 @@ function keylogApplyFilter(q) {
     }
     list.style.display = '';
     empty.style.display = 'none';
-    list.innerHTML = data.map(k => {
+    const page = data.slice(0, _keylogPage * KEYLOG_PAGE_SIZE);
+    const remaining = data.length - page.length;
+    list.innerHTML = page.map(k => {
         const date = new Date(k.timestamp).toLocaleString('pt-BR');
         const label = escapeHtml(k.appLabel || k.app || 'Desconhecido');
         return `<li class="kl-item">
@@ -4260,7 +4299,7 @@ function keylogApplyFilter(q) {
             </div>
             <span class="kl-text">${escapeHtml(k.text)}</span>
         </li>`;
-    }).join('');
+    }).join('') + (remaining > 0 ? `<li class="load-more-item" onclick="keylogLoadMore()" style="list-style:none;text-align:center;padding:10px;cursor:pointer;color:var(--accent,#4f8ef7);font-size:13px;"><i class="fa-solid fa-chevron-down"></i> Carregar mais ${remaining} entrada${remaining !== 1 ? 's' : ''}</li>` : '');
 }
 
 function clearKeylogPanel() {

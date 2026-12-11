@@ -95,6 +95,12 @@ val r2PublicUrl = System.getenv("R2_PUBLIC_URL")?.removeSuffix("/") ?: "https://
 // SupervisorJob so one failure does not cancel siblings; IO dispatcher for blocking S3/file work.
 val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+// Reverse-geocode cache: "lat3,lng3" → (result, expiry timestamp).
+// Key is rounded to 3 decimal places (~110m grid) so nearby points share entries.
+val geocodeCache = ConcurrentHashMap<String, Pair<Map<String, String>, Long>>()
+private const val GEOCODE_CACHE_TTL_MS = 24L * 60 * 60 * 1000
+private const val GEOCODE_CACHE_MAX = 2000
+
 // ─── Location helpers ─────────────────────────────────────────────────────────
 
 /** Haversine distance in meters between two WGS-84 lat/lng points */
@@ -108,8 +114,24 @@ fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Doub
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
-/** Reverse geocode via Nominatim (blocking, call from backgroundScope). Returns null on failure. */
+/** Reverse geocode via Nominatim with an in-memory 24h cache (~110m grid). Returns null on failure. */
 fun nominatimGeocode(lat: Double, lng: Double): Map<String, String>? {
+    val key = "${"%.3f".format(lat)},${"%.3f".format(lng)}"
+    val now = System.currentTimeMillis()
+    geocodeCache[key]?.let { (result, expiry) ->
+        if (now < expiry) return result
+        geocodeCache.remove(key)
+    }
+    val result = nominatimGeocodeRaw(lat, lng) ?: return null
+    if (geocodeCache.size >= GEOCODE_CACHE_MAX) {
+        geocodeCache.entries.sortedBy { it.value.second }.take(200).forEach { geocodeCache.remove(it.key) }
+    }
+    geocodeCache[key] = Pair(result, now + GEOCODE_CACHE_TTL_MS)
+    return result
+}
+
+/** Raw Nominatim HTTP call (blocking, call from backgroundScope). Returns null on failure. */
+fun nominatimGeocodeRaw(lat: Double, lng: Double): Map<String, String>? {
     return try {
         val url = "https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lng&format=json&accept-language=pt-BR"
         val client = java.net.http.HttpClient.newBuilder()
