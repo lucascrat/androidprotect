@@ -696,15 +696,121 @@ fun initDatabase() {
     initMonetizationData()
 }
 
+// ── R2 Storage Cleanup Helpers ────────────────────────────────────────────────
+
+val ALL_DEVICE_MEDIA_TYPES = listOf(
+    "photos", "audio", "screenshots", "screen-recordings",
+    "camera-recordings", "call-recordings", "files",
+    "whatsapp/images", "whatsapp/videos", "whatsapp/audio", "whatsapp/files"
+)
+
+// Retenção por tipo de mídia (ms). Screenshots acumulam muito rápido.
+val R2_RETENTION_MS: Map<String, Long> = mapOf(
+    "screenshots"        to  7L * 24 * 3600 * 1000,   // 7 dias
+    "audio"              to 30L * 24 * 3600 * 1000,   // 30 dias
+    "screen-recordings"  to 30L * 24 * 3600 * 1000,
+    "camera-recordings"  to 30L * 24 * 3600 * 1000,
+    "call-recordings"    to 30L * 24 * 3600 * 1000,
+    "files"              to 30L * 24 * 3600 * 1000,
+    "whatsapp/videos"    to 30L * 24 * 3600 * 1000,
+    "whatsapp/audio"     to 30L * 24 * 3600 * 1000,
+    "whatsapp/files"     to 30L * 24 * 3600 * 1000,
+    "photos"             to 60L * 24 * 3600 * 1000,   // 60 dias
+    "whatsapp/images"    to 60L * 24 * 3600 * 1000
+)
+
+fun deleteR2Prefix(s3: S3Client, prefix: String): Int {
+    var total = 0
+    var token: String? = null
+    do {
+        val req = ListObjectsV2Request.builder().bucket(r2BucketName).prefix(prefix)
+            .also { if (token != null) it.continuationToken(token) }.build()
+        val resp = s3.listObjectsV2(req)
+        val objs = resp.contents()
+        if (objs.isNotEmpty()) {
+            val ids = objs.map { ObjectIdentifier.builder().key(it.key()).build() }
+            s3.deleteObjects(DeleteObjectsRequest.builder()
+                .bucket(r2BucketName)
+                .delete(software.amazon.awssdk.services.s3.model.Delete.builder().objects(ids).build())
+                .build())
+            total += objs.size
+        }
+        token = if (resp.isTruncated == true) resp.nextContinuationToken() else null
+    } while (token != null)
+    return total
+}
+
+fun deleteDeviceR2Files(s3: S3Client, deviceId: String) {
+    for (mediaType in ALL_DEVICE_MEDIA_TYPES) {
+        try { deleteR2Prefix(s3, "uploads/$deviceId/$mediaType/") } catch (_: Exception) {}
+    }
+}
+
+fun deleteOldR2Objects(s3: S3Client, prefix: String, cutoffMs: Long): Int {
+    var total = 0
+    var token: String? = null
+    do {
+        val req = ListObjectsV2Request.builder().bucket(r2BucketName).prefix(prefix)
+            .also { if (token != null) it.continuationToken(token) }.build()
+        val resp = s3.listObjectsV2(req)
+        val old = resp.contents().filter { it.lastModified().toEpochMilli() < cutoffMs }
+        if (old.isNotEmpty()) {
+            val ids = old.map { ObjectIdentifier.builder().key(it.key()).build() }
+            s3.deleteObjects(DeleteObjectsRequest.builder()
+                .bucket(r2BucketName)
+                .delete(software.amazon.awssdk.services.s3.model.Delete.builder().objects(ids).build())
+                .build())
+            total += old.size
+        }
+        token = if (resp.isTruncated == true) resp.nextContinuationToken() else null
+    } while (token != null)
+    return total
+}
+
+suspend fun runR2OrphanCleanup(s3: S3Client) {
+    println("R2 ORPHAN CLEANUP: Iniciando varredura de prefixos órfãos...")
+    val activeIds: Set<String> = transaction {
+        DevicesTable.selectAll().map { it[DevicesTable.id] }.toSet()
+    }
+    val r2DeviceIds = mutableSetOf<String>()
+    var token: String? = null
+    do {
+        val req = ListObjectsV2Request.builder()
+            .bucket(r2BucketName).prefix("uploads/").delimiter("/")
+            .also { if (token != null) it.continuationToken(token) }.build()
+        val resp = s3.listObjectsV2(req)
+        resp.commonPrefixes().forEach { cp ->
+            val id = cp.prefix().removePrefix("uploads/").trimEnd('/')
+            if (id.isNotBlank() && id != "landing") r2DeviceIds.add(id)
+        }
+        token = if (resp.isTruncated == true) resp.nextContinuationToken() else null
+    } while (token != null)
+
+    val orphans = r2DeviceIds - activeIds
+    println("R2 ORPHAN CLEANUP: ${orphans.size} órfãos de ${r2DeviceIds.size} prefixos encontrados")
+    for (devId in orphans) {
+        try {
+            deleteDeviceR2Files(s3, devId)
+            println("R2 ORPHAN CLEANUP: Excluídos arquivos do dispositivo órfão $devId")
+        } catch (e: Exception) {
+            println("R2 ORPHAN CLEANUP: Falha ao limpar $devId: ${e.message}")
+        }
+    }
+    println("R2 ORPHAN CLEANUP: Concluído. ${orphans.size} dispositivos órfãos removidos.")
+}
+
 fun startDeviceCleanupJob() {
     val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     scope.launch {
+        var lastOrphanCleanup = 0L
         while (true) {
             kotlinx.coroutines.delay(3_600_000L) // run every hour
             val nowMs = System.currentTimeMillis()
-            val trialLimit    = nowMs - 7L  * 24 * 60 * 60 * 1000  // 7 days
-            val waitLimit     = nowMs - 48L * 60 * 60 * 1000        // 48 hours
-            val retentionCutoff = nowMs - 90L * 24 * 60 * 60 * 1000 // 90 days
+            val trialLimit      = nowMs - 7L  * 24 * 60 * 60 * 1000  // 7 days
+            val waitLimit       = nowMs - 48L * 60 * 60 * 1000        // 48 hours
+            val retentionCutoff = nowMs - 90L * 24 * 60 * 60 * 1000  // 90 days
+
+            val deletedDeviceIds = mutableListOf<String>()
 
             transaction {
                 // Delete expired trial devices (7 days exceeded, still inactive)
@@ -714,6 +820,7 @@ fun startDeviceCleanupJob() {
                         val ts = row[DevicesTable.trialStartedAt]
                         if (ts != null && ts < trialLimit) row[DevicesTable.id] else null
                     }
+                deletedDeviceIds.addAll(expiredTrialIds)
                 for (devId in expiredTrialIds) DevicesTable.deleteWhere { DevicesTable.id eq devId }
 
                 // Delete expired waiting devices (48h exceeded, still inactive)
@@ -723,11 +830,52 @@ fun startDeviceCleanupJob() {
                         val ws = row[DevicesTable.waitStartedAt]
                         if (ws != null && ws < waitLimit) row[DevicesTable.id] else null
                     }
+                deletedDeviceIds.addAll(expiredWaitIds)
                 for (devId in expiredWaitIds) DevicesTable.deleteWhere { DevicesTable.id eq devId }
 
                 // Purge high-volume tables older than 90 days to prevent unbounded growth
                 TelemetryTable.deleteWhere { TelemetryTable.timestamp less retentionCutoff }
                 LogsTable.deleteWhere { LogsTable.timestamp less retentionCutoff }
+            }
+
+            val s3 = s3Client
+            if (s3 != null) {
+                // 1. Apaga R2 dos dispositivos expirados deletados agora
+                for (devId in deletedDeviceIds) {
+                    try {
+                        deleteDeviceR2Files(s3, devId)
+                        println("R2 CLEANUP: Removidos arquivos do dispositivo expirado $devId")
+                    } catch (e: Exception) {
+                        println("R2 CLEANUP: Falha ao limpar $devId: ${e.message}")
+                    }
+                }
+
+                // 2. Limpeza por tempo (screenshots 7d, gravações/áudio 30d, fotos 60d)
+                val activeDeviceIds = transaction { DevicesTable.selectAll().map { it[DevicesTable.id] } }
+                for (devId in activeDeviceIds) {
+                    for ((mediaType, maxAgeMs) in R2_RETENTION_MS) {
+                        try {
+                            val n = deleteOldR2Objects(s3, "uploads/$devId/$mediaType/", nowMs - maxAgeMs)
+                            if (n > 0) println("R2 CLEANUP: $n objetos antigos removidos de uploads/$devId/$mediaType/")
+                        } catch (e: Exception) {
+                            println("R2 CLEANUP: Falha time-based $devId/$mediaType: ${e.message}")
+                        }
+                    }
+                }
+
+                // 3. Limpeza de órfãos (uma vez por dia)
+                if (nowMs - lastOrphanCleanup > 24L * 3600 * 1000) {
+                    lastOrphanCleanup = nowMs
+                    scope.launch {
+                        try { runR2OrphanCleanup(s3) }
+                        catch (e: Exception) { println("R2 ORPHAN CLEANUP: Erro: ${e.message}") }
+                    }
+                }
+            } else {
+                // Fallback: limpa disco local para dispositivos deletados
+                for (devId in deletedDeviceIds) {
+                    java.io.File("uploads/$devId").deleteRecursively()
+                }
             }
         }
     }
@@ -3327,29 +3475,11 @@ fun main() {
                 bannedDeviceIds.add(deviceId)
 
                 // Clean up R2 / local storage files for the deleted device
-                val allMediaTypes = listOf("photos", "audio", "screenshots", "screen-recordings", "camera-recordings", "call-recordings")
                 val s3 = s3Client
                 if (s3 != null) {
                     try {
-                        for (t in allMediaTypes) {
-                            val prefix = "uploads/$deviceId/$t/"
-                            var continuationToken: String? = null
-                            do {
-                                val reqBuilder = ListObjectsV2Request.builder().bucket(r2BucketName).prefix(prefix)
-                                if (continuationToken != null) reqBuilder.continuationToken(continuationToken)
-                                val resp = s3.listObjectsV2(reqBuilder.build())
-                                val objects = resp.contents()
-                                if (objects.isNotEmpty()) {
-                                    val identifiers = objects.map { ObjectIdentifier.builder().key(it.key()).build() }
-                                    val delReq = DeleteObjectsRequest.builder()
-                                        .bucket(r2BucketName)
-                                        .delete(software.amazon.awssdk.services.s3.model.Delete.builder().objects(identifiers).build())
-                                        .build()
-                                    s3.deleteObjects(delReq)
-                                }
-                                continuationToken = if (resp.isTruncated == true) resp.nextContinuationToken() else null
-                            } while (continuationToken != null)
-                        }
+                        deleteDeviceR2Files(s3, deviceId)
+                        println("R2: Todos os arquivos do dispositivo $deviceId removidos do R2")
                     } catch (e: Exception) {
                         println("R2: Failed to clean up storage for deleted device $deviceId: ${e.message}")
                     }
